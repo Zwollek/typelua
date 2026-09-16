@@ -1,0 +1,14 @@
+[package]
+name = "typelua-syntax"
+version = "0.1.0"
+edition = "2024"
+authors = ["Zwollek"]
+license = "MIT"
+repository = "https://github.com/Zwollek/TypeLua"
+description = "Lexer, parser, AST, and syntax utilities for TypeLua"
+
+[lib]
+name = "typelua_syntax"
+path = "src/lib.rs"
+
+[dependencies]
