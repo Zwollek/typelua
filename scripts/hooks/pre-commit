@@ -2,4 +2,4 @@
 set -e
 
 cargo fmt --check
-cargo clippy --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings

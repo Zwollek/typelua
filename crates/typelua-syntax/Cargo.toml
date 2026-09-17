@@ -1,14 +1,13 @@
 [package]
 name = "typelua-syntax"
 version = "0.1.0"
-edition = "2024"
-authors = ["Zwollek"]
-license = "MIT"
-repository = "https://github.com/Zwollek/TypeLua"
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Lexer, parser, AST, and syntax utilities for TypeLua"
 
-[lib]
-name = "typelua_syntax"
-path = "src/lib.rs"
+[lints]
+workspace = true
 
 [dependencies]
