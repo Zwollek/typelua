@@ -18,12 +18,14 @@ impl Token {
 /// The kind of a lexical token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TokenKind {
-    // Stream markers
+    // Special
     Eof,
+    Error,
 
     // Names and literals
     Identifier,
-    Number,
+    Integer,
+    Float,
     String,
 
     // Lua 5.4 keywords
@@ -90,4 +92,8 @@ pub enum TokenKind {
     Dot,
     DotDot,
     DotDotDot,
+
+    // TypeLua punctuation and operators
+    Question,
+    Arrow,
 }
