@@ -1,5 +1,8 @@
 [workspace]
 members = [
+    "crates/typelua-check",
+    "crates/typelua-cli",
+    "crates/typelua-compiler",
     "crates/typelua-syntax",
 ]
 resolver = "2"
