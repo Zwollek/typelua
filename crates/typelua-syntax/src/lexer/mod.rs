@@ -439,6 +439,10 @@ impl<'source> Lexer<'source> {
                 }
             }
             _ => {
+                // Skip the whole UTF-8 char.
+                while matches!(self.current(), Some(0x80..=0xBF)) {
+                    self.advance();
+                }
                 self.error(LexerErrorKind::UnexpectedCharacter, start);
                 TokenKind::Error
             }

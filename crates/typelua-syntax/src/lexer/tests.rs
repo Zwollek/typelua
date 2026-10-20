@@ -550,14 +550,12 @@ fn skips_shebang_after_byte_order_mark() {
 
 #[test]
 fn byte_order_mark_is_only_skipped_at_the_start() {
-    // One error per byte for now; one error on 1..4 comes with step 8.
     assert_eq!(
         lex_errors("x\u{FEFF}"),
-        vec![
-            LexerError::new(LexerErrorKind::UnexpectedCharacter, Span::new(1, 2)),
-            LexerError::new(LexerErrorKind::UnexpectedCharacter, Span::new(2, 3)),
-            LexerError::new(LexerErrorKind::UnexpectedCharacter, Span::new(3, 4)),
-        ]
+        vec![LexerError::new(
+            LexerErrorKind::UnexpectedCharacter,
+            Span::new(1, 4)
+        )]
     );
 }
 
@@ -626,6 +624,18 @@ fn each_unexpected_character_is_its_own_error() {
         vec![
             LexerError::new(LexerErrorKind::UnexpectedCharacter, Span::new(0, 1)),
             LexerError::new(LexerErrorKind::UnexpectedCharacter, Span::new(1, 2)),
+        ]
+    );
+}
+
+#[test]
+fn non_ascii_character_is_one_error() {
+    assert_eq!(
+        lex_errors("a é “b”"),
+        vec![
+            LexerError::new(LexerErrorKind::UnexpectedCharacter, Span::new(2, 4)),
+            LexerError::new(LexerErrorKind::UnexpectedCharacter, Span::new(5, 8)),
+            LexerError::new(LexerErrorKind::UnexpectedCharacter, Span::new(9, 12)),
         ]
     );
 }
