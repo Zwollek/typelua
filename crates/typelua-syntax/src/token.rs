@@ -1,6 +1,7 @@
 //! Tokens produced by the lexer.
 
 use crate::Span;
+use core::fmt;
 
 /// A token kind and its location in the source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,4 +97,73 @@ pub enum TokenKind {
     // TypeLua punctuation and operators
     Question,
     Arrow,
+}
+
+impl fmt::Display for TokenKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Eof => "end of file",
+            Self::Error => "invalid token",
+            Self::Identifier => "name",
+            Self::Integer | Self::Float => "number",
+            Self::String => "string",
+            Self::And => "and",
+            Self::Break => "break",
+            Self::Do => "do",
+            Self::Else => "else",
+            Self::ElseIf => "elseif",
+            Self::End => "end",
+            Self::False => "false",
+            Self::For => "for",
+            Self::Function => "function",
+            Self::Goto => "goto",
+            Self::If => "if",
+            Self::In => "in",
+            Self::Local => "local",
+            Self::Nil => "nil",
+            Self::Not => "not",
+            Self::Or => "or",
+            Self::Repeat => "repeat",
+            Self::Return => "return",
+            Self::Then => "then",
+            Self::True => "true",
+            Self::Until => "until",
+            Self::While => "while",
+            Self::Plus => "+",
+            Self::Minus => "-",
+            Self::Star => "*",
+            Self::Slash => "/",
+            Self::FloorDiv => "//",
+            Self::Percent => "%",
+            Self::Caret => "^",
+            Self::Hash => "#",
+            Self::Ampersand => "&",
+            Self::Tilde => "~",
+            Self::Pipe => "|",
+            Self::ShiftLeft => "<<",
+            Self::ShiftRight => ">>",
+            Self::Equal => "=",
+            Self::EqualEqual => "==",
+            Self::NotEqual => "~=",
+            Self::Less => "<",
+            Self::LessEqual => "<=",
+            Self::Greater => ">",
+            Self::GreaterEqual => ">=",
+            Self::LeftParen => "(",
+            Self::RightParen => ")",
+            Self::LeftBrace => "{",
+            Self::RightBrace => "}",
+            Self::LeftBracket => "[",
+            Self::RightBracket => "]",
+            Self::DoubleColon => "::",
+            Self::Semicolon => ";",
+            Self::Colon => ":",
+            Self::Comma => ",",
+            Self::Dot => ".",
+            Self::DotDot => "..",
+            Self::DotDotDot => "...",
+            Self::Question => "?",
+            Self::Arrow => "->",
+        })
+    }
 }

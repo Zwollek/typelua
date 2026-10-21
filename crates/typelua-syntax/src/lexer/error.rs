@@ -1,6 +1,7 @@
 //! Lexer Error types.
 
 use crate::Span;
+use core::fmt;
 
 /// A lexical error category.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +29,21 @@ pub enum LexerErrorKind {
 
     /// A Lua long comment was not closed before the end of input.
     UnterminatedLongComment,
+}
+
+impl fmt::Display for LexerErrorKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::UnexpectedCharacter => "unexpected character",
+            Self::InvalidNumber => "malformed number",
+            Self::UnterminatedString => "unfinished string",
+            Self::InvalidEscapeSequence => "invalid escape sequence",
+            Self::UnterminatedUnicodeEscape => "missing `}` in Unicode escape",
+            Self::InvalidUnicodeEscape => "invalid Unicode escape",
+            Self::UnterminatedLongString => "unfinished long string",
+            Self::UnterminatedLongComment => "unfinished long comment",
+        })
+    }
 }
 
 /// A lexical error with its byte span.

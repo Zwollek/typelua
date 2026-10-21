@@ -1,5 +1,7 @@
 //! Parser error types.
 
+use core::fmt;
+
 use crate::{Span, TokenKind};
 
 /// A parser error category.
@@ -43,6 +45,32 @@ pub enum ParseErrorKind {
 
     /// The input is nested too deep; the rest of the file is skipped.
     TooDeeplyNested,
+}
+
+impl fmt::Display for ParseErrorKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ExpectedToken(kind) => write!(f, "expected `{kind}`"),
+            Self::ExpectedExpression => f.write_str("expected expression"),
+            Self::UnexpectedToken => f.write_str("unexpected symbol"),
+            Self::ExpectedName => f.write_str("expected name"),
+            Self::ExpectedArguments => f.write_str("expected arguments after method name"),
+            Self::ExpectedAssignmentOrCall => {
+                f.write_str("syntax error, expected assignment or function call")
+            }
+            Self::InvalidAssignmentTarget => f.write_str("cannot assign to this expression"),
+            Self::UnknownAttribute => f.write_str("unknown attribute"),
+            Self::MultipleCloseVariables => {
+                f.write_str("multiple to-be-closed variables in local list")
+            }
+            Self::CloseGlobal => f.write_str("global variable cannot be to-be-closed"),
+            Self::BreakOutsideLoop => f.write_str("break outside a loop"),
+            Self::VarargOutsideVarargFunction => {
+                f.write_str("cannot use `...` outside a vararg function")
+            }
+            Self::TooDeeplyNested => f.write_str("too deeply nested"),
+        }
+    }
 }
 
 /// A parser error with its byte span.

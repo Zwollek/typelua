@@ -1070,3 +1070,11 @@ fn nesting_below_the_limit_is_fine() {
     let source = format!("return {}1{}", "(".repeat(150), ")".repeat(150));
     assert_eq!(parse_source(&source).errors, vec![]);
 }
+
+#[test]
+fn expected_token_message() {
+    assert_eq!(
+        ParseErrorKind::ExpectedToken(TokenKind::End).to_string(),
+        "expected `end`"
+    );
+}
