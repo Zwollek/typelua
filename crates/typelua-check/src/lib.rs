@@ -66,6 +66,18 @@ pub enum CheckErrorKind {
     DuplicateLabel,
 }
 
+// TEMP
+impl fmt::Display for CheckErrorKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::UndefinedVariable => "undefined variable",
+            Self::AssignmentToConstant => "assignment to a read-only variable",
+            Self::UndefinedLabel => "undefined label",
+            Self::DuplicateLabel => "duplicate label",
+        })
+    }
+}
+
 /// A check error with its byte span.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CheckError {
@@ -97,18 +109,6 @@ struct Scope<'a> {
     variables: Vec<(&'a [u8], bool)>,
     global_star: Option<bool>,
     labels: Vec<(&'a [u8], usize)>,
-}
-
-// TEMP
-impl fmt::Display for CheckErrorKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::UndefinedVariable => "undefined variable",
-            Self::AssignmentToConstant => "assignment to a read-only variable",
-            Self::UndefinedLabel => "no visible label for goto",
-            Self::DuplicateLabel => "label already defined",
-        })
-    }
 }
 
 impl<'a> Resolver<'a> {
