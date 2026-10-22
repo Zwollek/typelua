@@ -1,10 +1,10 @@
 [package]
 name = "typelua-cli"
 version = "0.1.0"
-edition = "2024"
-authors = ["Zwollek"]
-license = "MIT"
-repository = "https://github.com/Zwollek/TypeLua"
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Command line interface for the TypeLua compiler."
 
 [[bin]]
@@ -15,6 +15,7 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
-anyhow = "1"
+anstream = "1"
+anstyle = "1"
 clap = { version = "4", features = ["derive"] }
 typelua-compiler = { path = "../typelua-compiler" }

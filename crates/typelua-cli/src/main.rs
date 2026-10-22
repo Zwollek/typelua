@@ -1,48 +1,184 @@
-use std::fs;
-use std::io::{self, Write};
-use std::path::PathBuf;
+mod line_index;
+mod render;
 
-use anyhow::Context;
-use clap::{Parser, Subcommand};
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use clap::error::ErrorKind;
+use clap::{ColorChoice, CommandFactory, Parser, Subcommand};
+
+use line_index::LineIndex;
+
+const EXAMPLES: &str = "\
+Examples:
+  typelua check src/*.tlua
+  typelua build main.tlua
+  typelua build main.tlua -o -";
+
+const MAX_ERRORS: usize = 100;
 
 #[derive(Debug, Parser)]
 #[command(
     name = "typelua",
     version,
-    about = "TypeLua compiler",
-    long_about = "TypeLua is a statically typed Lua language that compiles .tlua files to .lua"
+    about = "Compile TypeLua to Lua",
+    long_about = "TypeLua is a statically typed Lua language that compiles .tlua files to .lua",
+    after_help = EXAMPLES,
+    arg_required_else_help = true
 )]
 struct Cli {
+    #[arg(long, value_enum, value_name = "WHEN", default_value_t = ColorChoice::Auto, global = true)]
+    color: ColorChoice,
+
     #[command(subcommand)]
     command: Command,
 }
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    Build { input: PathBuf },
+    /// Check files for errors
+    Check {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+    },
+
+    /// Check files and write Lua next to them
+    Build {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+
+        #[arg(short, long, value_name = "FILE")]
+        output: Option<PathBuf>,
+    },
 }
 
-fn main() -> anyhow::Result<()> {
+fn main() -> ExitCode {
     install_panic_hook();
     let cli = Cli::parse();
+    color_choice(cli.color).write_global();
+
+    let mut ok = true;
     match cli.command {
-        Command::Build { input } => build(input),
+        Command::Check { files } => {
+            for path in &files {
+                ok &= compile_file(path).is_some();
+            }
+        }
+        Command::Build { files, output } => {
+            if output.is_some() && files.len() > 1 {
+                Cli::command()
+                    .error(
+                        ErrorKind::ArgumentConflict,
+                        "`--output` takes one input file",
+                    )
+                    .exit();
+            }
+            for path in &files {
+                ok &= build(path, output.as_deref());
+            }
+        }
+    }
+
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 
-fn build(input: PathBuf) -> anyhow::Result<()> {
-    let source = fs::read_to_string(&input)
-        .with_context(|| format!("failed to read input file '{}'", input.display()))?;
+fn build(path: &Path, output: Option<&Path>) -> bool {
+    let Some(lua) = compile_file(path) else {
+        return false;
+    };
 
-    let lua = typelua_compiler::compile(&source).map_err(anyhow::Error::msg)?;
+    let target = match output {
+        Some(output) => output.to_path_buf(),
+        None if is_stdin(path) => PathBuf::from("-"),
+        None => path.with_extension("lua"),
+    };
+    if is_stdin(&target) {
+        if let Err(error) = write_stdout(&lua) {
+            report(&format!("can't write to stdout: {error}"));
+            return false;
+        }
+        return true;
+    }
+    if target == path {
+        report(&format!("`{}` would overwrite its input", path.display()));
+        return false;
+    }
 
-    write_stdout(&lua).context("failed to write output")
+    match fs::write(&target, &lua) {
+        Ok(()) => {
+            anstream::eprintln!("wrote {}", target.display());
+            true
+        }
+        Err(error) => {
+            report(&format!("can't write `{}`: {error}", target.display()));
+            false
+        }
+    }
+}
+
+// Reads and compiles one file, printing its errors.
+fn compile_file(path: &Path) -> Option<String> {
+    let name = if is_stdin(path) {
+        "<stdin>".to_owned()
+    } else {
+        path.display().to_string()
+    };
+    let source = match read(path) {
+        Ok(source) => source,
+        Err(error) => {
+            report(&format!("can't read `{name}`: {error}"));
+            return None;
+        }
+    };
+
+    let diagnostics = match typelua_compiler::compile(&source) {
+        Ok(lua) => return Some(lua),
+        Err(diagnostics) => diagnostics,
+    };
+
+    let index = LineIndex::new(&source);
+    for d in diagnostics.iter().take(MAX_ERRORS) {
+        anstream::eprintln!("{}", render::diagnostic(&name, &source, &index, d));
+    }
+    let count = match diagnostics.len() {
+        1 => "1 error".to_owned(),
+        n if n > MAX_ERRORS => format!("{n} errors, {} not shown", n - MAX_ERRORS),
+        n => format!("{n} errors"),
+    };
+    report(&format!("could not compile `{name}` ({count})"));
+    None
+}
+
+fn read(path: &Path) -> io::Result<String> {
+    if is_stdin(path) {
+        let mut source = String::new();
+        io::stdin().read_to_string(&mut source)?;
+        Ok(source)
+    } else {
+        fs::read_to_string(path)
+    }
+}
+
+fn is_stdin(path: &Path) -> bool {
+    path.as_os_str() == "-"
+}
+
+fn report(message: &str) {
+    anstream::eprintln!("{}", render::error(message));
 }
 
 /// Writes to stdout, treating a closed pipe (e.g. `| head`) as a normal exit.
 fn write_stdout(text: &str) -> io::Result<()> {
     let mut stdout = io::stdout().lock();
-    let result = writeln!(stdout, "{text}").and_then(|()| stdout.flush());
+    let result = stdout
+        .write_all(text.as_bytes())
+        .and_then(|()| stdout.flush());
 
     match result {
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
@@ -50,11 +186,17 @@ fn write_stdout(text: &str) -> io::Result<()> {
     }
 }
 
+fn color_choice(choice: ColorChoice) -> anstream::ColorChoice {
+    match choice {
+        ColorChoice::Auto => anstream::ColorChoice::Auto,
+        ColorChoice::Always => anstream::ColorChoice::Always,
+        ColorChoice::Never => anstream::ColorChoice::Never,
+    }
+}
+
 fn install_panic_hook() {
     std::panic::set_hook(Box::new(|info| {
-        eprintln!("typelua: internal compiler error");
-        eprintln!("{info}");
-        eprintln!();
-        eprintln!("This is a bug in TypeLua. Please report it.");
+        eprintln!("error: internal compiler error: {info}");
+        eprintln!("note: this is a bug in TypeLua.");
     }));
 }
