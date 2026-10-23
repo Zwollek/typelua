@@ -685,3 +685,24 @@ fn invalid_byte_outside_strings_is_an_error() {
         )]
     );
 }
+
+#[test]
+fn spans_never_split_a_character() {
+    let templates = [
+        "#", "\"\\#\"", "'\\x#'", "'\\u{#}'", "1#", "\"#", "[[#", "--[[#",
+    ];
+    for character in ["ń", "→", "😀"] {
+        for template in templates {
+            let source = template.replace('#', character);
+            let result = lex(&source);
+            let token_spans = result.tokens.iter().map(|token| token.span);
+            let error_spans = result.errors.iter().map(|error| error.span);
+            for span in token_spans.chain(error_spans) {
+                assert!(
+                    source.is_char_boundary(span.start) && source.is_char_boundary(span.end),
+                    "{source:?}: {span:?}"
+                );
+            }
+        }
+    }
+}

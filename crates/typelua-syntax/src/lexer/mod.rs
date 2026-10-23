@@ -68,6 +68,13 @@ impl<'source> Lexer<'source> {
         }
     }
 
+    // Finishes a UTF-8 character.
+    fn skip_continuation_bytes(&mut self) {
+        while matches!(self.current(), Some(0x80..=0xBF)) {
+            self.advance();
+        }
+    }
+
     fn peek(&self, offset: usize) -> Option<u8> {
         self.source.get(self.position + offset).copied()
     }
@@ -439,10 +446,7 @@ impl<'source> Lexer<'source> {
                 }
             }
             _ => {
-                // Skip the whole UTF-8 char.
-                while matches!(self.current(), Some(0x80..=0xBF)) {
-                    self.advance();
-                }
+                self.skip_continuation_bytes();
                 self.error(LexerErrorKind::UnexpectedCharacter, start);
                 TokenKind::Error
             }
@@ -548,6 +552,7 @@ impl<'source> Lexer<'source> {
             ch if ch.is_ascii_digit() => self.consume_decimal_escape(start),
             _ => {
                 self.advance();
+                self.skip_continuation_bytes();
                 self.error(LexerErrorKind::InvalidEscapeSequence, start);
             }
         }
