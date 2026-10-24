@@ -31,7 +31,7 @@ pub fn diagnostic(path: &str, source: &str, index: &LineIndex, d: &Diagnostic) -
     // An empty span, like a missing `end`, still gets one `^`.
     let width = source[d.span.start..d.span.end]
         .chars()
-        .take_while(|&c| c != '\n')
+        .take_while(|&c| !matches!(c, '\n' | '\r'))
         .count()
         .max(1);
     let carets = "^".repeat(width);

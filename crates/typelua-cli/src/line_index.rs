@@ -4,10 +4,19 @@ pub struct LineIndex {
 
 impl LineIndex {
     pub fn new(source: &str) -> Self {
+        let bytes = source.as_bytes();
         let mut starts = vec![0];
-        for (i, byte) in source.bytes().enumerate() {
-            if byte == b'\n' {
-                starts.push(i + 1);
+        let mut i = 0;
+        while i < bytes.len() {
+            let byte = bytes[i];
+            i += 1;
+            if byte == b'\n' || byte == b'\r' {
+                // `\r\n` and `\n\r` are one line break.
+                let pair = if byte == b'\n' { b'\r' } else { b'\n' };
+                if bytes.get(i) == Some(&pair) {
+                    i += 1;
+                }
+                starts.push(i);
             }
         }
         Self { starts }
@@ -22,8 +31,8 @@ impl LineIndex {
 
     pub fn line_text<'a>(&self, source: &'a str, line: usize) -> &'a str {
         let start = self.starts[line - 1];
-        let end = self.starts.get(line).map_or(source.len(), |&next| next - 1);
-        source[start..end].trim_end_matches('\r')
+        let end = self.starts.get(line).map_or(source.len(), |&next| next);
+        source[start..end].trim_end_matches(['\n', '\r'])
     }
 }
 
@@ -52,5 +61,16 @@ mod tests {
     fn counts_characters_not_bytes() {
         let source = "é = 1";
         assert_eq!(LineIndex::new(source).line_column(source, 3), (1, 3));
+    }
+
+    #[test]
+    fn carriage_return_ends_a_line() {
+        let source = "a\rb\r\nc\n\rd";
+        let index = LineIndex::new(source);
+        assert_eq!(index.line_column(source, 2), (2, 1));
+        assert_eq!(index.line_column(source, 5), (3, 1));
+        assert_eq!(index.line_column(source, 8), (4, 1));
+        assert_eq!(index.line_text(source, 2), "b");
+        assert_eq!(index.line_text(source, 3), "c");
     }
 }
