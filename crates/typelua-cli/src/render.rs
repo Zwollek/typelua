@@ -17,7 +17,11 @@ pub fn error(message: &str) -> String {
 /// A diagnostic with its source line, like rustc.
 pub fn diagnostic(path: &str, source: &str, index: &LineIndex, d: &Diagnostic) -> String {
     let (line, column) = index.line_column(source, d.span.start);
-    let text = index.line_text(source, line);
+    let mut text = String::new();
+    for c in index.line_text(source, line).chars() {
+        let hidden = c.is_control() && c != '\t';
+        text.push(if hidden { '\u{FFFD}' } else { c });
+    }
     let number = line.to_string();
     let blank = " ".repeat(number.len());
 
@@ -70,13 +74,13 @@ mod tests {
     fn underlines_the_span() {
         assert_eq!(
             render("local x = 1\nprint(undefined_name)\n"),
-            "\
-error: undefined variable `undefined_name`
- --> a.tlua:2:7
-  |
-2 | print(undefined_name)
-  |       ^^^^^^^^^^^^^^
-"
+            concat!(
+                "error: undefined variable `undefined_name`\n",
+                " --> a.tlua:2:7\n",
+                "  |\n",
+                "2 | print(undefined_name)\n",
+                "  |       ^^^^^^^^^^^^^^\n",
+            )
         );
     }
 
@@ -84,13 +88,13 @@ error: undefined variable `undefined_name`
     fn keeps_tabs_before_the_span() {
         assert_eq!(
             render("if true then\n\tprint(y)\nend\n"),
-            "\
-error: undefined variable `y`
- --> a.tlua:2:8
-  |
-2 | \tprint(y)
-  | \t      ^
-"
+            concat!(
+                "error: undefined variable `y`\n",
+                " --> a.tlua:2:8\n",
+                "  |\n",
+                "2 | \tprint(y)\n",
+                "  | \t      ^\n",
+            )
         );
     }
 
@@ -98,13 +102,13 @@ error: undefined variable `y`
     fn counts_characters_before_the_span() {
         assert_eq!(
             render("print(\"é\", y)\n"),
-            "\
-error: undefined variable `y`
- --> a.tlua:1:12
-  |
-1 | print(\"é\", y)
-  |            ^
-"
+            concat!(
+                "error: undefined variable `y`\n",
+                " --> a.tlua:1:12\n",
+                "  |\n",
+                "1 | print(\"é\", y)\n",
+                "  |            ^\n",
+            )
         );
     }
 
@@ -112,13 +116,27 @@ error: undefined variable `y`
     fn empty_span_at_the_end_gets_one_caret() {
         assert_eq!(
             render("if x then\n"),
-            "\
-error: expected `end`
- --> a.tlua:2:1
-  |
-2 |
-  | ^
-"
+            concat!(
+                "error: expected `end`\n",
+                " --> a.tlua:2:1\n",
+                "  |\n",
+                "2 |\n",
+                "  | ^\n",
+            )
+        );
+    }
+
+    #[test]
+    fn hides_control_characters() {
+        assert_eq!(
+            render("print(\"\x1b[31m\", y)\n"),
+            concat!(
+                "error: undefined variable `y`\n",
+                " --> a.tlua:1:16\n",
+                "  |\n",
+                "1 | print(\"\u{FFFD}[31m\", y)\n",
+                "  |                ^\n",
+            )
         );
     }
 }
