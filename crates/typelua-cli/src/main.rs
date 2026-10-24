@@ -105,7 +105,7 @@ fn build(path: &Path, output: Option<&Path>) -> bool {
         }
         return true;
     }
-    if target == path {
+    if same_file(&target, path) {
         report(&format!("`{}` would overwrite its input", path.display()));
         return false;
     }
@@ -167,6 +167,13 @@ fn read(path: &Path) -> io::Result<String> {
 
 fn is_stdin(path: &Path) -> bool {
     path.as_os_str() == "-"
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
 }
 
 fn report(message: &str) {
