@@ -306,3 +306,24 @@ fn labels_are_not_visible_in_inner_functions() {
         Vec::<(CheckErrorKind, &str)>::new()
     );
 }
+
+#[test]
+fn annotated_parameters_are_declared() {
+    assert_eq!(
+        undefined("local function f(a: number, ...rest: string) return a, rest, b end"),
+        ["b"]
+    );
+}
+
+#[test]
+fn names_inside_a_cast_are_checked() {
+    assert_eq!(undefined("local x = y as number"), ["y"]);
+}
+
+#[test]
+fn names_in_types_are_not_variables() {
+    assert_eq!(
+        undefined("type Point = { x: Missing }\nlocal p: Point = {} as Other"),
+        Vec::<&str>::new()
+    );
+}

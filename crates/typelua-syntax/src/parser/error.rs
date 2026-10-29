@@ -19,6 +19,12 @@ pub enum ParseErrorKind {
     /// A name is missing.
     ExpectedName,
 
+    /// A type is missing.
+    ExpectedType,
+
+    /// A table type has more than one indexer.
+    MultipleIndexers,
+
     /// A method call has no arguments.
     ExpectedArguments,
 
@@ -54,6 +60,8 @@ impl fmt::Display for ParseErrorKind {
             Self::ExpectedExpression => f.write_str("expected expression"),
             Self::UnexpectedToken => f.write_str("unexpected symbol"),
             Self::ExpectedName => f.write_str("expected name"),
+            Self::ExpectedType => f.write_str("expected type"),
+            Self::MultipleIndexers => f.write_str("a table type can have only one indexer"),
             Self::ExpectedArguments => f.write_str("expected arguments after method name"),
             Self::ExpectedAssignmentOrCall => {
                 f.write_str("syntax error, expected assignment or function call")

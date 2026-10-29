@@ -1,13 +1,14 @@
 //! Parser for TypeLua.
 
 mod error;
+mod types;
 
 pub use error::{ParseError, ParseErrorKind};
 
 use crate::ast::{
     Attribute, AttributedName, BinaryOperator, Block, Chunk, Expression, ExpressionKind,
-    FunctionBody, FunctionName, IfBranch, Name, Statement, StatementKind, TableField,
-    TableFieldKind, UnaryOperator,
+    FunctionBody, FunctionName, IfBranch, Name, Parameter, Statement, StatementKind, TableField,
+    TableFieldKind, TypeAnnotation, UnaryOperator,
 };
 use crate::{Span, Token, TokenKind};
 
@@ -30,8 +31,11 @@ struct Parser<'a> {
     source: &'a [u8],
     position: usize,
     prev_end: usize,
+    // The rest of a `>>` or `>=` whose first `>` closed a list of types.
+    split: Option<Token>,
     loop_depth: usize,
     in_vararg_function: bool,
+    in_cast: bool,
     depth: usize,
     errors: Vec<ParseError>,
 }
@@ -43,6 +47,9 @@ impl<'a> Parser<'a> {
     }
 
     fn nth(&self, offset: usize) -> Token {
+        if let (0, Some(token)) = (offset, self.split) {
+            return token;
+        }
         let index = (self.position + offset).min(self.tokens.len() - 1);
         self.tokens[index]
     }
@@ -55,6 +62,7 @@ impl<'a> Parser<'a> {
         let token = self.peek();
         if token.kind != TokenKind::Eof {
             self.position += 1;
+            self.split = None;
             self.prev_end = token.span.end;
         }
         token
@@ -187,6 +195,9 @@ impl<'a> Parser<'a> {
             TokenKind::Identifier if self.at_global_declaration() => {
                 return Some(self.parse_global());
             }
+            TokenKind::Identifier if self.at_type_alias() => {
+                return Some(self.parse_type_alias());
+            }
             TokenKind::Identifier | TokenKind::LeftParen => {
                 return Some(self.parse_assignment_or_call());
             }
@@ -318,12 +329,48 @@ impl<'a> Parser<'a> {
         Statement::new(kind, self.span_from(start))
     }
 
+    fn at_type_alias(&self) -> bool {
+        // Elsewhere `type` and `export` are names, like in `type(x)`.
+        let offset = usize::from(self.text(self.peek().span) == b"export");
+        let keyword = self.nth(offset);
+        keyword.kind == TokenKind::Identifier
+            && self.text(keyword.span) == b"type"
+            && self.nth(offset + 1).kind == TokenKind::Identifier
+    }
+
+    fn parse_type_alias(&mut self) -> Statement {
+        let first = self.advance();
+        let is_exported = self.text(first.span) == b"export";
+        if is_exported {
+            self.advance(); // `type`
+        }
+        let name = self.parse_name();
+        let generics = self.parse_generics();
+        self.expect(TokenKind::Equal);
+        let value = self.parse_type();
+
+        Statement::new(
+            StatementKind::TypeAlias {
+                name,
+                generics,
+                value,
+                is_exported,
+            },
+            self.span_from(first.span.start),
+        )
+    }
+
     fn parse_attributed_names(&mut self, prefix: Option<Attribute>) -> Vec<AttributedName> {
         let mut names = Vec::new();
         loop {
             let name = self.parse_name();
             let attribute = self.parse_attribute().or(prefix);
-            names.push(AttributedName { name, attribute });
+            let annotation = self.parse_annotation();
+            names.push(AttributedName {
+                name,
+                attribute,
+                annotation,
+            });
             if !self.eat(TokenKind::Comma) {
                 break;
             }
@@ -489,9 +536,11 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_function_body(&mut self) -> FunctionBody {
+        let generics = self.parse_generics();
         let mut parameters = Vec::new();
         let mut is_vararg = false;
         let mut vararg_name = None;
+        let mut vararg_annotation = None;
         self.expect(TokenKind::LeftParen);
         if !self.at(TokenKind::RightParen) {
             loop {
@@ -500,9 +549,12 @@ impl<'a> Parser<'a> {
                     if self.at(TokenKind::Identifier) {
                         vararg_name = Some(self.parse_name());
                     }
+                    vararg_annotation = self.parse_annotation();
                     break;
                 }
-                parameters.push(self.parse_name());
+                let name = self.parse_name();
+                let annotation = self.parse_annotation();
+                parameters.push(Parameter { name, annotation });
                 if !self.eat(TokenKind::Comma) {
                     break;
                 }
@@ -518,6 +570,7 @@ impl<'a> Parser<'a> {
             }
             self.eat(TokenKind::RightParen);
         }
+        let results = self.parse_result_annotation();
 
         let outer_loop_depth = std::mem::replace(&mut self.loop_depth, 0);
         let outer_vararg = std::mem::replace(&mut self.in_vararg_function, is_vararg);
@@ -527,9 +580,12 @@ impl<'a> Parser<'a> {
 
         self.expect(TokenKind::End);
         FunctionBody {
+            generics,
             parameters,
             is_vararg,
             vararg_name,
+            vararg_annotation,
+            results,
             body,
         }
     }
@@ -578,7 +634,8 @@ impl<'a> Parser<'a> {
                 self.span_from(start),
             )
         } else {
-            self.parse_operand()
+            let operand = self.parse_operand();
+            self.parse_casts(operand, start)
         };
 
         while let Some(operator) = binary_operator(self.peek().kind) {
@@ -600,6 +657,37 @@ impl<'a> Parser<'a> {
 
         self.depth -= 1;
         left
+    }
+
+    fn parse_casts(&mut self, mut value: Expression, start: usize) -> Expression {
+        while self.at_cast() {
+            let as_start = self.advance().span.start;
+            let outer = std::mem::replace(&mut self.in_cast, true);
+            let target = self.parse_type();
+            self.in_cast = outer;
+            let target = Box::new(TypeAnnotation {
+                value: target,
+                span: self.span_from(as_start),
+            });
+            value = Expression::new(
+                ExpressionKind::Cast {
+                    value: Box::new(value),
+                    target,
+                },
+                self.span_from(start),
+            );
+        }
+        value
+    }
+
+    fn at_cast(&self) -> bool {
+        let token = self.peek();
+        if token.kind != TokenKind::Identifier || self.text(token.span) != b"as" {
+            return false;
+        }
+        // On the next line `as` is a name, like in `as = 1`.
+        let gap = &self.source[self.prev_end..token.span.start];
+        !gap.contains(&b'\n') && !gap.contains(&b'\r')
     }
 
     fn parse_operand(&mut self) -> Expression {
@@ -860,8 +948,10 @@ pub fn parse<S: AsRef<[u8]> + ?Sized>(tokens: &[Token], source: &S) -> ParseResu
         source: source.as_ref(),
         position: 0,
         prev_end: 0,
+        split: None,
         loop_depth: 0,
         in_vararg_function: true,
+        in_cast: false,
         depth: 0,
         errors: Vec::new(),
     };

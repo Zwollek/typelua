@@ -1,11 +1,12 @@
 use super::{ParseError, ParseErrorKind, ParseResult, parse};
 use crate::ast::{
-    Attribute, AttributedName, Block, Chunk, Expression, ExpressionKind, FunctionBody, Statement,
-    StatementKind, TableField, TableFieldKind,
+    Attribute, AttributedName, Block, Chunk, Expression, ExpressionKind, FunctionBody, Generics,
+    ResultTypes, Statement, StatementKind, TableField, TableFieldKind, TypeAnnotation,
+    TypeExpression, TypeExpressionKind,
 };
 use crate::{Span, TokenKind, lex};
 
-fn parse_source(source: &str) -> ParseResult {
+pub(super) fn parse_source(source: &str) -> ParseResult {
     let lexed = lex(source);
     parse(&lexed.tokens, source)
 }
@@ -43,7 +44,7 @@ fn returned(statement: &Statement) -> &[Expression] {
     }
 }
 
-fn program(source: &str) -> Vec<String> {
+pub(super) fn program(source: &str) -> Vec<String> {
     statements(source)
         .iter()
         .map(|statement| show_statement(statement, source))
@@ -158,6 +159,18 @@ fn show_statement(statement: &Statement, source: &str) -> String {
         StatementKind::Goto { label } => format!("(goto {})", label.span.text(source)),
         StatementKind::Label { name } => format!("(label {})", name.span.text(source)),
         StatementKind::Return { values } => format!("(return{})", show_all(values, source)),
+        StatementKind::TypeAlias {
+            name,
+            generics,
+            value,
+            is_exported,
+        } => format!(
+            "({}type {}{} = {})",
+            if *is_exported { "export " } else { "" },
+            name.span.text(source),
+            show_generics(generics, source),
+            show_type(value, source)
+        ),
         StatementKind::Error => "error".to_string(),
     }
 }
@@ -173,6 +186,7 @@ fn show_declaration(
         text += " ";
         text += variable.name.span.text(source);
         text += show_attribute(variable.attribute);
+        text += &show_annotation(&variable.annotation, source);
     }
     if !values.is_empty() {
         text += " =";
@@ -190,23 +204,131 @@ fn show_attribute(attribute: Option<Attribute>) -> &'static str {
 }
 
 fn show_function(function: &FunctionBody, source: &str) -> String {
-    let mut parameters: Vec<&str> = function
+    let mut parameters: Vec<String> = function
         .parameters
         .iter()
-        .map(|name| name.span.text(source))
+        .map(|parameter| {
+            let name = parameter.name.span.text(source);
+            format!("{name}{}", show_annotation(&parameter.annotation, source))
+        })
         .collect();
-    let vararg = match function.vararg_name {
-        Some(name) => format!("...{}", name.span.text(source)),
-        None => "...".to_string(),
-    };
     if function.is_vararg {
-        parameters.push(&vararg);
+        let name = match function.vararg_name {
+            Some(name) => name.span.text(source),
+            None => "",
+        };
+        let annotation = show_annotation(&function.vararg_annotation, source);
+        parameters.push(format!("...{name}{annotation}"));
     }
+    let results = match &function.results {
+        Some(results) => format!(": {}", show_results(&results.value, source)),
+        None => String::new(),
+    };
     format!(
-        "(fn ({}){})",
+        "(fn{} ({}){results}{})",
+        show_generics(&function.generics, source),
         parameters.join(" "),
         show_body(&function.body, source)
     )
+}
+
+fn show_annotation(annotation: &Option<TypeAnnotation>, source: &str) -> String {
+    match annotation {
+        Some(annotation) => format!(": {}", show_type(&annotation.value, source)),
+        None => String::new(),
+    }
+}
+
+fn show_generics(generics: &Option<Generics>, source: &str) -> String {
+    let Some(generics) = generics else {
+        return String::new();
+    };
+    let parameters: Vec<String> = generics
+        .parameters
+        .iter()
+        .map(|parameter| {
+            let name = parameter.name.span.text(source);
+            match &parameter.constraint {
+                Some(constraint) => format!("{name}: {}", show_type(constraint, source)),
+                None => name.to_string(),
+            }
+        })
+        .collect();
+    format!("<{}>", parameters.join(", "))
+}
+
+fn show_results(results: &ResultTypes, source: &str) -> String {
+    let mut types = show_types(&results.types, source);
+    if let Some(vararg) = &results.vararg {
+        types.push(format!("...{}", show_type(vararg, source)));
+    }
+    if types.len() == 1 && results.vararg.is_none() {
+        return types.remove(0);
+    }
+    format!("({})", types.join(", "))
+}
+
+fn show_types(types: &[TypeExpression], source: &str) -> Vec<String> {
+    types.iter().map(|value| show_type(value, source)).collect()
+}
+
+/// `{ x : number }` gives `{x: number}`.
+pub(super) fn show_type(value: &TypeExpression, source: &str) -> String {
+    match &value.kind {
+        TypeExpressionKind::Nil | TypeExpressionKind::String => value.span.text(source).to_string(),
+        TypeExpressionKind::Name { path, arguments } => {
+            let path: Vec<&str> = path.iter().map(|name| name.span.text(source)).collect();
+            let mut text = path.join(".");
+            if !arguments.is_empty() {
+                text += &format!("<{}>", show_types(arguments, source).join(", "));
+            }
+            text
+        }
+        TypeExpressionKind::Optional(inner) => format!("{}?", show_type(inner, source)),
+        TypeExpressionKind::Union(members) => show_types(members, source).join(" | "),
+        TypeExpressionKind::Array(element) => format!("{{{}}}", show_type(element, source)),
+        TypeExpressionKind::Table { fields, indexer } => {
+            let mut entries: Vec<String> = fields
+                .iter()
+                .map(|field| {
+                    let name = field.name.span.text(source);
+                    format!("{name}: {}", show_type(&field.value, source))
+                })
+                .collect();
+            if let Some(indexer) = indexer {
+                entries.push(format!(
+                    "[{}]: {}",
+                    show_type(&indexer.key, source),
+                    show_type(&indexer.value, source)
+                ));
+            }
+            format!("{{{}}}", entries.join(", "))
+        }
+        TypeExpressionKind::Function(function) => {
+            let mut parameters: Vec<String> = function
+                .parameters
+                .iter()
+                .map(|parameter| {
+                    let value = show_type(&parameter.value, source);
+                    match parameter.name {
+                        Some(name) => format!("{}: {value}", name.span.text(source)),
+                        None => value,
+                    }
+                })
+                .collect();
+            if let Some(vararg) = &function.vararg {
+                parameters.push(format!("...{}", show_type(vararg, source)));
+            }
+            format!(
+                "{}({}) -> {}",
+                show_generics(&function.generics, source),
+                parameters.join(", "),
+                show_results(&function.results, source)
+            )
+        }
+        TypeExpressionKind::Parenthesized(inner) => format!("({})", show_type(inner, source)),
+        TypeExpressionKind::Error => "error".to_string(),
+    }
 }
 
 fn show_body(block: &Block, source: &str) -> String {
@@ -218,7 +340,7 @@ fn show_body(block: &Block, source: &str) -> String {
 }
 
 /// `1 + 2 * 3` gives `(+ 1 (* 2 3))`.
-fn tree(source: &str) -> String {
+pub(super) fn tree(source: &str) -> String {
     let source = format!("return {source}");
     let statements = statements(&source);
     let values = returned(&statements[0]);
@@ -273,6 +395,11 @@ fn show(expression: &Expression, source: &str) -> String {
             format!("(table{fields})")
         }
         ExpressionKind::Function(body) => show_function(body, source),
+        ExpressionKind::Cast { value, target } => format!(
+            "(as {} {})",
+            show(value, source),
+            show_type(&target.value, source)
+        ),
         ExpressionKind::Error => "error".to_string(),
         _ => expression.span.text(source).to_string(),
     }

@@ -90,6 +90,13 @@ pub enum StatementKind {
     Return {
         values: Vec<Expression>,
     },
+    /// `export type Box<T> = { value: T }`.
+    TypeAlias {
+        name: Name,
+        generics: Option<Generics>,
+        value: TypeExpression,
+        is_exported: bool,
+    },
     Error,
 }
 
@@ -103,11 +110,21 @@ pub struct FunctionName {
 /// The parameters and body of a function.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionBody {
-    pub parameters: Vec<Name>,
+    pub generics: Option<Generics>,
+    pub parameters: Vec<Parameter>,
     pub is_vararg: bool,
     /// `args` in `...args`.
     pub vararg_name: Option<Name>,
+    pub vararg_annotation: Option<TypeAnnotation>,
+    pub results: Option<ResultAnnotation>,
     pub body: Block,
+}
+
+/// A function parameter, like `x: number`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Parameter {
+    pub name: Name,
+    pub annotation: Option<TypeAnnotation>,
 }
 
 /// A condition and its block in an `if` statement.
@@ -117,11 +134,12 @@ pub struct IfBranch {
     pub body: Block,
 }
 
-/// A name with an optional attribute, like `a <const>`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A name with an optional attribute and type, like `a <const>: number`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttributedName {
     pub name: Name,
     pub attribute: Option<Attribute>,
+    pub annotation: Option<TypeAnnotation>,
 }
 
 /// An attribute of a variable.
@@ -178,6 +196,11 @@ pub enum ExpressionKind {
         object: Box<Expression>,
         method: Name,
         arguments: Vec<Expression>,
+    },
+    /// `value as Type`.
+    Cast {
+        value: Box<Expression>,
+        target: Box<TypeAnnotation>,
     },
     Error,
 }
@@ -238,6 +261,105 @@ pub enum BinaryOperator {
     ShiftRight,
 }
 
+/// A type after `:` or `as`; the span starts at that token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeAnnotation {
+    pub value: TypeExpression,
+    pub span: Span,
+}
+
+/// Result types after `:`; the span starts at the colon.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResultAnnotation {
+    pub value: ResultTypes,
+    pub span: Span,
+}
+
+/// Generic parameters, like `<T, U: Shape>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Generics {
+    pub parameters: Vec<GenericParameter>,
+    pub span: Span,
+}
+
+/// A generic parameter with an optional constraint, like `T: Shape`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GenericParameter {
+    pub name: Name,
+    pub constraint: Option<TypeExpression>,
+}
+
+/// A type and its location in the source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeExpression {
+    pub kind: TypeExpressionKind,
+    pub span: Span,
+}
+
+/// The kind of a [`TypeExpression`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypeExpressionKind {
+    Nil,
+    /// `"open"`.
+    String,
+    /// `number`, `geometry.Point` or `Box<T>`.
+    Name {
+        path: Vec<Name>,
+        arguments: Vec<TypeExpression>,
+    },
+    /// `T?`.
+    Optional(Box<TypeExpression>),
+    /// `A | B`.
+    Union(Vec<TypeExpression>),
+    /// `{T}`.
+    Array(Box<TypeExpression>),
+    /// `{ x: T, [K]: V }`.
+    Table {
+        fields: Vec<TypeField>,
+        indexer: Option<Box<TypeIndexer>>,
+    },
+    Function(Box<FunctionType>),
+    Parenthesized(Box<TypeExpression>),
+    Error,
+}
+
+/// A field of a table type, like `x: number`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeField {
+    pub name: Name,
+    pub value: TypeExpression,
+}
+
+/// The indexer of a table type, like `[string]: number`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeIndexer {
+    pub key: TypeExpression,
+    pub value: TypeExpression,
+}
+
+/// A function type, like `<T>(x: T, ...T) -> T`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FunctionType {
+    pub generics: Option<Generics>,
+    pub parameters: Vec<FunctionTypeParameter>,
+    pub vararg: Option<TypeExpression>,
+    pub results: ResultTypes,
+}
+
+/// A parameter of a function type, like `x: number` or `number`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FunctionTypeParameter {
+    pub name: Option<Name>,
+    pub value: TypeExpression,
+}
+
+/// The results of a function, like `number` or `(number, ...string)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResultTypes {
+    pub types: Vec<TypeExpression>,
+    pub vararg: Option<TypeExpression>,
+}
+
 impl Statement {
     pub fn new(kind: StatementKind, span: Span) -> Self {
         Self { kind, span }
@@ -246,6 +368,12 @@ impl Statement {
 
 impl Expression {
     pub fn new(kind: ExpressionKind, span: Span) -> Self {
+        Self { kind, span }
+    }
+}
+
+impl TypeExpression {
+    pub fn new(kind: TypeExpressionKind, span: Span) -> Self {
         Self { kind, span }
     }
 }

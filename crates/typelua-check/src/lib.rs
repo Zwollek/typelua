@@ -219,7 +219,7 @@ impl<'a> Resolver<'a> {
             self.declare_name(b"self", false);
         }
         for parameter in &function.parameters {
-            self.declare(parameter.span, false);
+            self.declare(parameter.name.span, false);
         }
         if let Some(name) = function.vararg_name {
             self.declare(name.span, false);
@@ -331,7 +331,10 @@ impl<'a> Resolver<'a> {
                 }
             }
             StatementKind::Return { values } => self.expressions(values),
-            StatementKind::Break | StatementKind::Label { .. } | StatementKind::Error => {}
+            StatementKind::Break
+            | StatementKind::Label { .. }
+            | StatementKind::TypeAlias { .. }
+            | StatementKind::Error => {}
         }
     }
 
@@ -379,6 +382,7 @@ impl<'a> Resolver<'a> {
                 }
             }
             ExpressionKind::Function(body) => self.function(body, false),
+            ExpressionKind::Cast { value, .. } => self.expression(value),
             ExpressionKind::Nil
             | ExpressionKind::True
             | ExpressionKind::False
