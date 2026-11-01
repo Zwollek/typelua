@@ -221,7 +221,7 @@ impl<'a> Resolver<'a> {
         for parameter in &function.parameters {
             self.declare(parameter.name.span, false);
         }
-        if let Some(name) = function.vararg_name {
+        if let Some(name) = function.vararg.as_ref().and_then(|vararg| vararg.name) {
             self.declare(name.span, false);
         }
         self.statements(&function.body);

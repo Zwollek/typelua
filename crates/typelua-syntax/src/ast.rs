@@ -112,12 +112,17 @@ pub struct FunctionName {
 pub struct FunctionBody {
     pub generics: Option<Generics>,
     pub parameters: Vec<Parameter>,
-    pub is_vararg: bool,
-    /// `args` in `...args`.
-    pub vararg_name: Option<Name>,
-    pub vararg_annotation: Option<TypeAnnotation>,
+    pub vararg: Option<Vararg>,
     pub results: Option<ResultAnnotation>,
     pub body: Block,
+}
+
+/// The vararg parameter, like `...args: number`; the span is the `...`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Vararg {
+    pub span: Span,
+    pub name: Option<Name>,
+    pub annotation: Option<TypeAnnotation>,
 }
 
 /// A function parameter, like `x: number`.

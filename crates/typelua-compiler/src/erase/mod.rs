@@ -84,7 +84,9 @@ impl Eraser<'_> {
         for parameter in &function.parameters {
             self.annotation(&parameter.annotation);
         }
-        self.annotation(&function.vararg_annotation);
+        if let Some(vararg) = &function.vararg {
+            self.annotation(&vararg.annotation);
+        }
         if let Some(results) = &function.results {
             self.remove(results.span);
         }

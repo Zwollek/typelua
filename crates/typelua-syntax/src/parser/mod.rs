@@ -8,7 +8,7 @@ pub use error::{ParseError, ParseErrorKind};
 use crate::ast::{
     Attribute, AttributedName, BinaryOperator, Block, Chunk, Expression, ExpressionKind,
     FunctionBody, FunctionName, IfBranch, Name, Parameter, Statement, StatementKind, TableField,
-    TableFieldKind, TypeAnnotation, UnaryOperator,
+    TableFieldKind, TypeAnnotation, UnaryOperator, Vararg,
 };
 use crate::{Span, Token, TokenKind};
 
@@ -538,18 +538,23 @@ impl<'a> Parser<'a> {
     fn parse_function_body(&mut self) -> FunctionBody {
         let generics = self.parse_generics();
         let mut parameters = Vec::new();
-        let mut is_vararg = false;
-        let mut vararg_name = None;
-        let mut vararg_annotation = None;
+        let mut vararg = None;
         self.expect(TokenKind::LeftParen);
         if !self.at(TokenKind::RightParen) {
             loop {
-                if self.eat(TokenKind::DotDotDot) {
-                    is_vararg = true;
-                    if self.at(TokenKind::Identifier) {
-                        vararg_name = Some(self.parse_name());
-                    }
-                    vararg_annotation = self.parse_annotation();
+                if self.at(TokenKind::DotDotDot) {
+                    let span = self.advance().span;
+                    let name = if self.at(TokenKind::Identifier) {
+                        Some(self.parse_name())
+                    } else {
+                        None
+                    };
+                    let annotation = self.parse_annotation();
+                    vararg = Some(Vararg {
+                        span,
+                        name,
+                        annotation,
+                    });
                     break;
                 }
                 let name = self.parse_name();
@@ -573,7 +578,7 @@ impl<'a> Parser<'a> {
         let results = self.parse_result_annotation();
 
         let outer_loop_depth = std::mem::replace(&mut self.loop_depth, 0);
-        let outer_vararg = std::mem::replace(&mut self.in_vararg_function, is_vararg);
+        let outer_vararg = std::mem::replace(&mut self.in_vararg_function, vararg.is_some());
         let body = self.parse_block();
         self.loop_depth = outer_loop_depth;
         self.in_vararg_function = outer_vararg;
@@ -582,9 +587,7 @@ impl<'a> Parser<'a> {
         FunctionBody {
             generics,
             parameters,
-            is_vararg,
-            vararg_name,
-            vararg_annotation,
+            vararg,
             results,
             body,
         }

@@ -212,12 +212,12 @@ fn show_function(function: &FunctionBody, source: &str) -> String {
             format!("{name}{}", show_annotation(&parameter.annotation, source))
         })
         .collect();
-    if function.is_vararg {
-        let name = match function.vararg_name {
+    if let Some(vararg) = &function.vararg {
+        let name = match vararg.name {
             Some(name) => name.span.text(source),
             None => "",
         };
-        let annotation = show_annotation(&function.vararg_annotation, source);
+        let annotation = show_annotation(&vararg.annotation, source);
         parameters.push(format!("...{name}{annotation}"));
     }
     let results = match &function.results {
