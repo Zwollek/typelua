@@ -1,5 +1,7 @@
 //! Compiler from TypeLua to Lua.
 
+mod erase;
+
 use core::fmt;
 use typelua_check::check;
 use typelua_syntax::{Span, lex, parse};
@@ -38,7 +40,7 @@ pub fn compile(source: &str) -> Result<String, Vec<Diagnostic>> {
     }
 
     if diagnostics.is_empty() {
-        Ok(source.to_owned())
+        Ok(erase::erase(&parsed.chunk, &lexed.tokens, source))
     } else {
         diagnostics.sort_by_key(|d| d.span.start);
         Err(diagnostics)

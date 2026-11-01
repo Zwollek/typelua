@@ -1,0 +1,18 @@
+type Shape = "circle" | "square"
+
+export type Point = {
+  x: number,
+  y: number,
+}
+
+type Handlers = { [string]: (event: string, ...any) -> boolean }
+type Tree = { value: number, children: {Tree}? }
+
+local origin: Point = { x = 0, y = 0 }
+local shape: Shape = "circle"
+local handlers: Handlers = {
+  click = function(event: string) return event == "click" end,
+}
+local tree: Tree = { value = 1, children = { { value = 2 } } }
+
+print(origin.x, shape, handlers.click("click"), tree.value)

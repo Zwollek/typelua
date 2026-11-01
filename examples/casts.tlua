@@ -1,0 +1,9 @@
+type Shape = "circle" | "square"
+type Config = { port: integer, host: string }
+
+local port = tonumber(os.getenv("PORT")) as integer
+local shape = "circle" as Shape
+local config = { port = port, host = "localhost" } as Config
+local raw = config as any
+
+print(port + 1, shape, config.host, raw.anything)
