@@ -1,0 +1,352 @@
+//! Types and the table that stores them.
+
+use std::collections::HashMap;
+use std::fmt;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct TypeId(u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct AliasId(u32);
+
+impl TypeId {
+    pub(crate) const ANY: TypeId = TypeId(0);
+    pub(crate) const UNKNOWN: TypeId = TypeId(1);
+    pub(crate) const NEVER: TypeId = TypeId(2);
+    pub(crate) const NIL: TypeId = TypeId(3);
+    pub(crate) const BOOLEAN: TypeId = TypeId(4);
+    pub(crate) const INTEGER: TypeId = TypeId(5);
+    pub(crate) const NUMBER: TypeId = TypeId(6);
+    pub(crate) const STRING: TypeId = TypeId(7);
+    // Fits everything.
+    pub(crate) const ERROR: TypeId = TypeId(8);
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum TypeData {
+    Any,
+    Unknown,
+    Never,
+    Nil,
+    Boolean,
+    Integer,
+    Number,
+    String,
+    Error,
+    Literal(String),
+    Union(Vec<TypeId>),
+    Function(FunctionType),
+    Table(TableType),
+    Named {
+        alias: AliasId,
+        arguments: Vec<TypeId>,
+    },
+    Parameter {
+        id: u32,
+        name: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct FunctionType {
+    pub(crate) generics: Vec<TypeId>,
+    pub(crate) parameters: TypeList,
+    pub(crate) results: TypeList,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct TypeList {
+    pub(crate) types: Vec<TypeId>,
+    pub(crate) rest: Option<TypeId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct TableType {
+    pub(crate) fields: Vec<(String, TypeId)>,
+    pub(crate) indexer: Option<(TypeId, TypeId)>,
+}
+
+pub(crate) struct Alias {
+    pub(crate) name: String,
+    pub(crate) parameters: Vec<TypeId>,
+    pub(crate) value: TypeId,
+}
+
+pub(crate) struct TypeTable {
+    types: Vec<TypeData>,
+    interned: HashMap<TypeData, TypeId>,
+    aliases: Vec<Alias>,
+    parameters: u32,
+}
+
+impl TypeTable {
+    pub(crate) fn new() -> Self {
+        let mut table = Self {
+            types: Vec::new(),
+            interned: HashMap::new(),
+            aliases: Vec::new(),
+            parameters: 0,
+        };
+        // The order matches the constants of `TypeId`.
+        let simple = [
+            TypeData::Any,
+            TypeData::Unknown,
+            TypeData::Never,
+            TypeData::Nil,
+            TypeData::Boolean,
+            TypeData::Integer,
+            TypeData::Number,
+            TypeData::String,
+            TypeData::Error,
+        ];
+        for data in simple {
+            table.intern(data);
+        }
+        table
+    }
+
+    pub(crate) fn get(&self, id: TypeId) -> &TypeData {
+        &self.types[id.0 as usize]
+    }
+
+    fn intern(&mut self, data: TypeData) -> TypeId {
+        if let Some(&id) = self.interned.get(&data) {
+            return id;
+        }
+        let id = TypeId(self.types.len() as u32);
+        self.types.push(data.clone());
+        self.interned.insert(data, id);
+        id
+    }
+
+    pub(crate) fn literal(&mut self, text: String) -> TypeId {
+        self.intern(TypeData::Literal(text))
+    }
+
+    pub(crate) fn function(&mut self, function: FunctionType) -> TypeId {
+        self.intern(TypeData::Function(function))
+    }
+
+    pub(crate) fn table(&mut self, table: TableType) -> TypeId {
+        self.intern(TypeData::Table(table))
+    }
+
+    pub(crate) fn named(&mut self, alias: AliasId, arguments: Vec<TypeId>) -> TypeId {
+        self.intern(TypeData::Named { alias, arguments })
+    }
+
+    // A new type on every call.
+    pub(crate) fn parameter(&mut self, name: String) -> TypeId {
+        let id = self.parameters;
+        self.parameters += 1;
+        self.intern(TypeData::Parameter { id, name })
+    }
+
+    pub(crate) fn optional(&mut self, id: TypeId) -> TypeId {
+        self.union(&[id, TypeId::NIL])
+    }
+
+    pub(crate) fn union(&mut self, members: &[TypeId]) -> TypeId {
+        let mut flat = Vec::new();
+        for &member in members {
+            match self.get(member) {
+                TypeData::Union(inner) => flat.extend(inner),
+                _ => flat.push(member),
+            }
+        }
+        for absorbing in [TypeId::ERROR, TypeId::ANY, TypeId::UNKNOWN] {
+            if flat.contains(&absorbing) {
+                return absorbing;
+            }
+        }
+        flat.retain(|&member| member != TypeId::NEVER);
+        if flat.contains(&TypeId::NUMBER) {
+            flat.retain(|&member| member != TypeId::INTEGER);
+        }
+        if flat.contains(&TypeId::STRING) {
+            flat.retain(|&member| !matches!(self.get(member), TypeData::Literal(_)));
+        }
+        flat.sort();
+        flat.dedup();
+        match flat.len() {
+            0 => TypeId::NEVER,
+            1 => flat[0],
+            _ => self.intern(TypeData::Union(flat)),
+        }
+    }
+
+    pub(crate) fn add_alias(&mut self, name: String, parameters: Vec<TypeId>) -> AliasId {
+        let id = AliasId(self.aliases.len() as u32);
+        self.aliases.push(Alias {
+            name,
+            parameters,
+            value: TypeId::ERROR,
+        });
+        id
+    }
+
+    pub(crate) fn set_alias_value(&mut self, alias: AliasId, value: TypeId) {
+        self.aliases[alias.0 as usize].value = value;
+    }
+
+    pub(crate) fn alias(&self, alias: AliasId) -> &Alias {
+        &self.aliases[alias.0 as usize]
+    }
+
+    pub(crate) fn expand(&self, id: TypeId) -> TypeId {
+        match self.get(id) {
+            TypeData::Named { alias, arguments } if arguments.is_empty() => {
+                self.alias(*alias).value
+            }
+            _ => id,
+        }
+    }
+
+    pub(crate) fn display(&self, id: TypeId) -> impl fmt::Display + '_ {
+        Displayed { types: self, id }
+    }
+}
+
+struct Displayed<'a> {
+    types: &'a TypeTable,
+    id: TypeId,
+}
+
+impl fmt::Display for Displayed<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.write(f, self.id)
+    }
+}
+
+impl Displayed<'_> {
+    fn write(&self, f: &mut fmt::Formatter<'_>, id: TypeId) -> fmt::Result {
+        match self.types.get(id) {
+            TypeData::Any => f.write_str("any"),
+            TypeData::Unknown => f.write_str("unknown"),
+            TypeData::Never => f.write_str("never"),
+            TypeData::Nil => f.write_str("nil"),
+            TypeData::Boolean => f.write_str("boolean"),
+            TypeData::Integer => f.write_str("integer"),
+            TypeData::Number => f.write_str("number"),
+            TypeData::String => f.write_str("string"),
+            TypeData::Error => f.write_str("<error>"),
+            TypeData::Literal(text) => write!(f, "\"{text}\""),
+            TypeData::Union(members) => self.write_union(f, members),
+            TypeData::Function(function) => self.write_function(f, function),
+            TypeData::Table(table) => self.write_table(f, table),
+            TypeData::Named { alias, arguments } => {
+                f.write_str(&self.types.alias(*alias).name)?;
+                if !arguments.is_empty() {
+                    f.write_str("<")?;
+                    self.write_all(f, arguments)?;
+                    f.write_str(">")?;
+                }
+                Ok(())
+            }
+            TypeData::Parameter { name, .. } => f.write_str(name),
+        }
+    }
+
+    fn write_all(&self, f: &mut fmt::Formatter<'_>, ids: &[TypeId]) -> fmt::Result {
+        for (index, &id) in ids.iter().enumerate() {
+            if index > 0 {
+                f.write_str(", ")?;
+            }
+            self.write(f, id)?;
+        }
+        Ok(())
+    }
+
+    // `string | nil` is written `string?`.
+    fn write_union(&self, f: &mut fmt::Formatter<'_>, members: &[TypeId]) -> fmt::Result {
+        let is_optional = members.contains(&TypeId::NIL);
+        let rest: Vec<TypeId> = members
+            .iter()
+            .copied()
+            .filter(|&member| member != TypeId::NIL)
+            .collect();
+        if is_optional && rest.len() > 1 {
+            f.write_str("(")?;
+        }
+        for (index, &member) in rest.iter().enumerate() {
+            if index > 0 {
+                f.write_str(" | ")?;
+            }
+            // `() -> A | B` would read as a function that returns a union.
+            let is_function = matches!(self.types.get(member), TypeData::Function(_));
+            if is_function {
+                f.write_str("(")?;
+            }
+            self.write(f, member)?;
+            if is_function {
+                f.write_str(")")?;
+            }
+        }
+        if is_optional && rest.len() > 1 {
+            f.write_str(")")?;
+        }
+        if is_optional {
+            f.write_str("?")?;
+        }
+        Ok(())
+    }
+
+    fn write_function(&self, f: &mut fmt::Formatter<'_>, function: &FunctionType) -> fmt::Result {
+        if !function.generics.is_empty() {
+            f.write_str("<")?;
+            self.write_all(f, &function.generics)?;
+            f.write_str(">")?;
+        }
+        f.write_str("(")?;
+        self.write_list(f, &function.parameters)?;
+        f.write_str(") -> ")?;
+        let results = &function.results;
+        if results.types.len() == 1 && results.rest.is_none() {
+            return self.write(f, results.types[0]);
+        }
+        f.write_str("(")?;
+        self.write_list(f, results)?;
+        f.write_str(")")
+    }
+
+    fn write_list(&self, f: &mut fmt::Formatter<'_>, list: &TypeList) -> fmt::Result {
+        self.write_all(f, &list.types)?;
+        if let Some(rest) = list.rest {
+            if !list.types.is_empty() {
+                f.write_str(", ")?;
+            }
+            f.write_str("...")?;
+            self.write(f, rest)?;
+        }
+        Ok(())
+    }
+
+    fn write_table(&self, f: &mut fmt::Formatter<'_>, table: &TableType) -> fmt::Result {
+        if let (true, Some((TypeId::INTEGER, value))) = (table.fields.is_empty(), table.indexer) {
+            f.write_str("{")?;
+            self.write(f, value)?;
+            return f.write_str("}");
+        }
+        if table.fields.is_empty() && table.indexer.is_none() {
+            return f.write_str("{}");
+        }
+        f.write_str("{ ")?;
+        for (index, (name, value)) in table.fields.iter().enumerate() {
+            if index > 0 {
+                f.write_str(", ")?;
+            }
+            write!(f, "{name}: ")?;
+            self.write(f, *value)?;
+        }
+        if let Some((key, value)) = table.indexer {
+            if !table.fields.is_empty() {
+                f.write_str(", ")?;
+            }
+            f.write_str("[")?;
+            self.write(f, key)?;
+            f.write_str("]: ")?;
+            self.write(f, value)?;
+        }
+        f.write_str(" }")
+    }
+}

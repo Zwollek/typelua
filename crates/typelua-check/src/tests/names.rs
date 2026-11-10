@@ -1,28 +1,32 @@
-use super::{CheckErrorKind, check};
-use typelua_syntax::{lex, parse};
+use super::check_source;
+use crate::CheckErrorKind;
 
-fn errors(source: &str) -> Vec<(CheckErrorKind, &str)> {
-    let lexed = lex(source);
-    let parsed = parse(&lexed.tokens, source);
-    assert!(
-        parsed.errors.is_empty(),
-        "parse errors for {source:?}: {:?}",
-        parsed.errors
-    );
-    check(&parsed.chunk, source)
-        .into_iter()
-        .map(|error| (error.kind, error.span.text(source)))
-        .collect()
+// These programs have no types, so only name errors count.
+fn errors(source: &str) -> Vec<String> {
+    let mut messages = Vec::new();
+    for error in check_source(source) {
+        let is_name_error = matches!(
+            error.kind,
+            CheckErrorKind::UndefinedVariable(_)
+                | CheckErrorKind::AssignmentToConstant(_)
+                | CheckErrorKind::UndefinedLabel(_)
+                | CheckErrorKind::DuplicateLabel(_)
+        );
+        if is_name_error {
+            messages.push(error.kind.to_string());
+        }
+    }
+    messages
 }
 
-fn undefined(source: &str) -> Vec<&str> {
-    errors(source)
-        .into_iter()
-        .map(|(kind, name)| {
-            assert_eq!(kind, CheckErrorKind::UndefinedVariable, "for {name:?}");
-            name
-        })
-        .collect()
+fn undefined(source: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for error in check_source(source) {
+        if let CheckErrorKind::UndefinedVariable(name) = error.kind {
+            names.push(name);
+        }
+    }
+    names
 }
 
 #[test]
@@ -131,11 +135,11 @@ fn repeat_condition_sees_locals_of_the_body() {
 fn goto_can_jump_to_a_label_later_or_in_an_outer_block() {
     assert_eq!(
         errors("goto done do goto done end ::done::"),
-        Vec::<(CheckErrorKind, &str)>::new()
+        Vec::<String>::new()
     );
     assert_eq!(
         errors("for i = 1, 2 do if i then goto continue end ::continue:: end"),
-        Vec::<(CheckErrorKind, &str)>::new()
+        Vec::<String>::new()
     );
 }
 
@@ -143,10 +147,7 @@ fn goto_can_jump_to_a_label_later_or_in_an_outer_block() {
 fn reports_goto_without_a_visible_label() {
     assert_eq!(
         errors("goto missing do ::inner:: end goto inner"),
-        [
-            (CheckErrorKind::UndefinedLabel, "missing"),
-            (CheckErrorKind::UndefinedLabel, "inner")
-        ]
+        ["undefined label `missing`", "undefined label `inner`"]
     );
 }
 
@@ -154,19 +155,13 @@ fn reports_goto_without_a_visible_label() {
 fn reports_duplicate_labels() {
     assert_eq!(
         errors("::a:: ::a:: do ::a:: end"),
-        [
-            (CheckErrorKind::DuplicateLabel, "a"),
-            (CheckErrorKind::DuplicateLabel, "a")
-        ]
+        ["duplicate label `a`", "duplicate label `a`"]
     );
 }
 
 #[test]
 fn inner_label_may_come_before_an_outer_one_with_the_same_name() {
-    assert_eq!(
-        errors("do goto a ::a:: end ::a::"),
-        Vec::<(CheckErrorKind, &str)>::new()
-    );
+    assert_eq!(errors("do goto a ::a:: end ::a::"), Vec::<String>::new());
 }
 
 #[test]
@@ -179,9 +174,9 @@ fn errors_come_in_source_order() {
     assert_eq!(
         errors("print(x) goto nowhere print(y)"),
         [
-            (CheckErrorKind::UndefinedVariable, "x"),
-            (CheckErrorKind::UndefinedLabel, "nowhere"),
-            (CheckErrorKind::UndefinedVariable, "y")
+            "undefined variable `x`",
+            "undefined label `nowhere`",
+            "undefined variable `y`"
         ]
     );
 }
@@ -229,14 +224,14 @@ fn named_vararg_is_visible_in_the_body() {
     );
 }
 
-fn constants(source: &str) -> Vec<&str> {
-    errors(source)
-        .into_iter()
-        .map(|(kind, name)| {
-            assert_eq!(kind, CheckErrorKind::AssignmentToConstant, "for {name:?}");
-            name
-        })
-        .collect()
+fn constants(source: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for error in check_source(source) {
+        if let CheckErrorKind::AssignmentToConstant(name) = error.kind {
+            names.push(name);
+        }
+    }
+    names
 }
 
 #[test]
@@ -299,11 +294,11 @@ fn functions_see_outer_locals() {
 fn labels_are_not_visible_in_inner_functions() {
     assert_eq!(
         errors("::a:: local f = function() goto a end"),
-        [(CheckErrorKind::UndefinedLabel, "a")]
+        ["undefined label `a`"]
     );
     assert_eq!(
         errors("::a:: local f = function() ::a:: end"),
-        Vec::<(CheckErrorKind, &str)>::new()
+        Vec::<String>::new()
     );
 }
 

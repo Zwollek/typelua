@@ -11,6 +11,7 @@ use typelua_syntax::{Span, lex, parse};
 pub struct Diagnostic {
     pub span: Span,
     pub message: String,
+    pub help: Option<String>,
 }
 
 /// Compiles TypeLua source to Lua.
@@ -31,11 +32,11 @@ pub fn compile(source: &str) -> Result<String, Vec<Diagnostic>> {
 
     if diagnostics.is_empty() {
         for error in check(&parsed.chunk, source) {
-            let name = &source[error.span.start..error.span.end];
-            diagnostics.push(Diagnostic::new(
-                error.span,
-                format!("{} `{name}`", error.kind),
-            ));
+            diagnostics.push(Diagnostic {
+                span: error.span,
+                message: error.kind.to_string(),
+                help: error.help,
+            });
         }
     }
 
@@ -52,6 +53,7 @@ impl Diagnostic {
         Self {
             span,
             message: kind.to_string(),
+            help: None,
         }
     }
 }

@@ -1,0 +1,94 @@
+//! Check error types.
+
+use core::fmt;
+
+use typelua_syntax::Span;
+
+/// A check error category.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckErrorKind {
+    /// A variable is used before it is declared.
+    UndefinedVariable(String),
+
+    /// A read-only variable is assigned.
+    AssignmentToConstant(String),
+
+    /// A `goto` has no visible label.
+    UndefinedLabel(String),
+
+    /// A label has the same name as a visible one.
+    DuplicateLabel(String),
+
+    /// A value does not fit the type of its place.
+    Mismatch { expected: String, found: String },
+
+    /// A parameter has no type.
+    ParameterNeedsType,
+
+    /// A variable is read before anything gave it a type.
+    UnknownVariableType(String),
+
+    /// A type name is not declared.
+    UnknownType(String),
+
+    /// A type has the same name as another one in its block.
+    DuplicateType(String),
+
+    /// A type has the name of a built-in type.
+    BuiltInType(String),
+
+    /// A type is defined only by itself.
+    CircularType(String),
+
+    /// A type gets the wrong number of type arguments.
+    TypeArguments {
+        name: String,
+        expected: usize,
+        found: usize,
+    },
+
+    /// A table type has two fields with the same name.
+    DuplicateField(String),
+}
+
+impl fmt::Display for CheckErrorKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UndefinedVariable(name) => write!(f, "undefined variable `{name}`"),
+            Self::AssignmentToConstant(name) => {
+                write!(f, "assignment to a read-only variable `{name}`")
+            }
+            Self::UndefinedLabel(name) => write!(f, "undefined label `{name}`"),
+            Self::DuplicateLabel(name) => write!(f, "duplicate label `{name}`"),
+            Self::Mismatch { expected, found } => {
+                write!(f, "expected `{expected}`, found `{found}`")
+            }
+            Self::ParameterNeedsType => f.write_str("parameter needs a type"),
+            Self::UnknownVariableType(name) => write!(f, "type of `{name}` is not known yet"),
+            Self::UnknownType(name) => write!(f, "unknown type `{name}`"),
+            Self::DuplicateType(name) => write!(f, "duplicate type `{name}`"),
+            Self::BuiltInType(name) => write!(f, "cannot redefine built-in type `{name}`"),
+            Self::CircularType(name) => write!(f, "type `{name}` refers to itself"),
+            Self::TypeArguments {
+                name,
+                expected,
+                found,
+            } => {
+                let plural = if *expected == 1 { "" } else { "s" };
+                write!(
+                    f,
+                    "type `{name}` takes {expected} type argument{plural}, found {found}"
+                )
+            }
+            Self::DuplicateField(name) => write!(f, "duplicate field `{name}`"),
+        }
+    }
+}
+
+/// A check error with its byte span and an optional hint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckError {
+    pub kind: CheckErrorKind,
+    pub span: Span,
+    pub help: Option<String>,
+}

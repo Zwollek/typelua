@@ -1,0 +1,257 @@
+//! Types written in the source.
+
+use typelua_syntax::Span;
+use typelua_syntax::ast::{
+    Block, FunctionType as FunctionTypeExpression, Generics, ResultTypes, StatementKind,
+    TypeExpression, TypeExpressionKind,
+};
+
+use super::Checker;
+use crate::error::CheckErrorKind;
+use crate::scope::TypeName;
+use crate::types::{AliasId, FunctionType, TableType, TypeData, TypeId, TypeList};
+
+const BUILT_IN: &[(&str, TypeId)] = &[
+    ("any", TypeId::ANY),
+    ("unknown", TypeId::UNKNOWN),
+    ("never", TypeId::NEVER),
+    ("boolean", TypeId::BOOLEAN),
+    ("integer", TypeId::INTEGER),
+    ("number", TypeId::NUMBER),
+    ("string", TypeId::STRING),
+];
+
+fn built_in(name: &[u8]) -> Option<TypeId> {
+    BUILT_IN
+        .iter()
+        .find(|(built_in, _)| built_in.as_bytes() == name)
+        .map(|&(_, id)| id)
+}
+
+pub(super) fn string_content(text: &[u8]) -> &[u8] {
+    let quote = match text.first() {
+        Some(b'[') => 2 + text[1..].iter().take_while(|&&byte| byte == b'=').count(),
+        _ => 1,
+    };
+    if text.len() < 2 * quote {
+        return &[];
+    }
+    &text[quote..text.len() - quote]
+}
+
+impl<'a> Checker<'a> {
+    // An alias can be used above its line.
+    pub(super) fn declare_aliases(&mut self, block: &Block) {
+        let mut declared = Vec::new();
+        for statement in &block.statements {
+            let StatementKind::TypeAlias {
+                name,
+                generics,
+                value,
+                ..
+            } = &statement.kind
+            else {
+                continue;
+            };
+            let text = self.text(name.span);
+            if built_in(text).is_some() {
+                self.error(CheckErrorKind::BuiltInType(self.name(name.span)), name.span);
+                continue;
+            }
+            if self.scopes.is_type_in_block(text) {
+                self.error(
+                    CheckErrorKind::DuplicateType(self.name(name.span)),
+                    name.span,
+                );
+                continue;
+            }
+            let parameters = self.fresh_parameters(generics);
+            let alias = self.types.add_alias(self.name(name.span), parameters);
+            self.scopes.declare_type(text, TypeName::Alias(alias));
+            declared.push((alias, generics, value, name.span));
+        }
+
+        for &(alias, generics, value, _) in &declared {
+            self.scopes.push();
+            let parameters = self.types.alias(alias).parameters.clone();
+            self.declare_parameters(generics, &parameters);
+            let value = self.resolve(value);
+            self.scopes.pop();
+            self.types.set_alias_value(alias, value);
+        }
+
+        for &(alias, _, _, span) in &declared {
+            if self.is_circular(alias) {
+                self.error(CheckErrorKind::CircularType(self.name(span)), span);
+                self.types.set_alias_value(alias, TypeId::ERROR);
+            }
+        }
+    }
+
+    // `type A = B` with `type B = A`, or `type A = A?`.
+    fn is_circular(&self, alias: AliasId) -> bool {
+        let mut pending = vec![self.types.alias(alias).value];
+        let mut seen = Vec::new();
+        while let Some(id) = pending.pop() {
+            match self.types.get(id) {
+                TypeData::Named { alias: inner, .. } => {
+                    if *inner == alias {
+                        return true;
+                    }
+                    if !seen.contains(inner) {
+                        seen.push(*inner);
+                        pending.push(self.types.alias(*inner).value);
+                    }
+                }
+                TypeData::Union(members) => pending.extend(members),
+                _ => {}
+            }
+        }
+        false
+    }
+
+    pub(super) fn fresh_parameters(&mut self, generics: &Option<Generics>) -> Vec<TypeId> {
+        let Some(generics) = generics else {
+            return Vec::new();
+        };
+        let mut parameters = Vec::new();
+        for parameter in &generics.parameters {
+            let name = self.name(parameter.name.span);
+            parameters.push(self.types.parameter(name));
+        }
+        parameters
+    }
+
+    pub(super) fn declare_parameters(&mut self, generics: &Option<Generics>, ids: &[TypeId]) {
+        let Some(generics) = generics else {
+            return;
+        };
+        for (parameter, &id) in generics.parameters.iter().zip(ids) {
+            let name = self.text(parameter.name.span);
+            self.scopes.declare_type(name, TypeName::Parameter(id));
+        }
+    }
+
+    pub(super) fn resolve(&mut self, expression: &TypeExpression) -> TypeId {
+        match &expression.kind {
+            TypeExpressionKind::Nil => TypeId::NIL,
+            TypeExpressionKind::String => {
+                let content = string_content(self.text(expression.span));
+                self.types
+                    .literal(String::from_utf8_lossy(content).into_owned())
+            }
+            TypeExpressionKind::Name { path, arguments } => {
+                let arguments: Vec<TypeId> = arguments
+                    .iter()
+                    .map(|argument| self.resolve(argument))
+                    .collect();
+                // A dotted name is a type of a required module.
+                if path.len() > 1 {
+                    return TypeId::ERROR;
+                }
+                self.resolve_name(path[0].span, arguments, expression.span)
+            }
+            TypeExpressionKind::Optional(inner) => {
+                let inner = self.resolve(inner);
+                self.types.optional(inner)
+            }
+            TypeExpressionKind::Union(members) => {
+                let members: Vec<TypeId> =
+                    members.iter().map(|member| self.resolve(member)).collect();
+                self.types.union(&members)
+            }
+            TypeExpressionKind::Array(element) => {
+                let element = self.resolve(element);
+                self.types.table(TableType {
+                    fields: Vec::new(),
+                    indexer: Some((TypeId::INTEGER, element)),
+                })
+            }
+            TypeExpressionKind::Table { fields, indexer } => {
+                let mut resolved: Vec<(String, TypeId)> = Vec::new();
+                for field in fields {
+                    let name = self.name(field.name.span);
+                    let value = self.resolve(&field.value);
+                    if resolved.iter().any(|(existing, _)| *existing == name) {
+                        self.error(CheckErrorKind::DuplicateField(name), field.name.span);
+                        continue;
+                    }
+                    resolved.push((name, value));
+                }
+                let indexer = indexer
+                    .as_ref()
+                    .map(|indexer| (self.resolve(&indexer.key), self.resolve(&indexer.value)));
+                self.types.table(TableType {
+                    fields: resolved,
+                    indexer,
+                })
+            }
+            TypeExpressionKind::Function(function) => self.resolve_function(function),
+            TypeExpressionKind::Parenthesized(inner) => self.resolve(inner),
+            TypeExpressionKind::Error => TypeId::ERROR,
+        }
+    }
+
+    fn resolve_name(&mut self, name: Span, arguments: Vec<TypeId>, whole: Span) -> TypeId {
+        let text = self.text(name);
+        let (id, expected) = match self.scopes.type_name(text) {
+            Some(TypeName::Alias(alias)) => {
+                let expected = self.types.alias(alias).parameters.len();
+                if arguments.len() == expected {
+                    return self.types.named(alias, arguments);
+                }
+                (TypeId::ERROR, expected)
+            }
+            Some(TypeName::Parameter(id)) => (id, 0),
+            None => match built_in(text) {
+                Some(id) => (id, 0),
+                None => {
+                    self.error(CheckErrorKind::UnknownType(self.name(name)), name);
+                    return TypeId::ERROR;
+                }
+            },
+        };
+        if arguments.len() != expected {
+            let kind = CheckErrorKind::TypeArguments {
+                name: self.name(name),
+                expected,
+                found: arguments.len(),
+            };
+            self.error(kind, whole);
+            return TypeId::ERROR;
+        }
+        id
+    }
+
+    fn resolve_function(&mut self, function: &FunctionTypeExpression) -> TypeId {
+        self.scopes.push();
+        let generics = self.fresh_parameters(&function.generics);
+        self.declare_parameters(&function.generics, &generics);
+        let parameters = TypeList {
+            types: function
+                .parameters
+                .iter()
+                .map(|parameter| self.resolve(&parameter.value))
+                .collect(),
+            rest: function.vararg.as_ref().map(|rest| self.resolve(rest)),
+        };
+        let results = self.resolve_results(&function.results);
+        self.scopes.pop();
+        self.types.function(FunctionType {
+            generics,
+            parameters,
+            results,
+        })
+    }
+
+    fn resolve_results(&mut self, results: &ResultTypes) -> TypeList {
+        TypeList {
+            types: results
+                .types
+                .iter()
+                .map(|result| self.resolve(result))
+                .collect(),
+            rest: results.vararg.as_ref().map(|rest| self.resolve(rest)),
+        }
+    }
+}

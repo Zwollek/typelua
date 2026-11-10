@@ -1,0 +1,19 @@
+type State = "idle" | "running"
+type Point = { x: number, y: number }
+
+local port: integer = "8080"
+local state: State = "runing"
+local origin: Pont = { x = 0, y = 0 }
+local points: Point<number> = {}
+
+local elapsed = 0
+elapsed = 0.25
+
+local label
+label = "ready"
+label = 404
+
+local result
+print(result)
+
+print(port, state, origin, points, elapsed, label)
