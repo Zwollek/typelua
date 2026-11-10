@@ -14,7 +14,7 @@ pub fn error(message: &str) -> String {
     format!("{ERROR}error{ERROR:#}{BOLD}: {message}{BOLD:#}")
 }
 
-/// A diagnostic with its source line, like rustc.
+/// A diagnostic with its source line.
 pub fn diagnostic(path: &str, source: &str, index: &LineIndex, d: &Diagnostic) -> String {
     let (line, column) = index.line_column(source, d.span.start);
     let mut text = String::new();
@@ -53,6 +53,13 @@ pub fn diagnostic(path: &str, source: &str, index: &LineIndex, d: &Diagnostic) -
         out,
         "{blank} {GUTTER}|{GUTTER:#} {pad}{ERROR}{carets}{ERROR:#}"
     );
+    if let Some(help) = &d.help {
+        let _ = writeln!(out, "{blank} {GUTTER}|{GUTTER:#}");
+        let _ = writeln!(
+            out,
+            "{blank} {GUTTER}={GUTTER:#} {BOLD}help{BOLD:#}: {help}"
+        );
+    }
     out
 }
 
@@ -80,6 +87,22 @@ mod tests {
                 "  |\n",
                 "2 | print(undefined_name)\n",
                 "  |       ^^^^^^^^^^^^^^\n",
+            )
+        );
+    }
+
+    #[test]
+    fn shows_the_help_line() {
+        assert_eq!(
+            render("local elapsed = 0\nelapsed = 0.5\n"),
+            concat!(
+                "error: expected `integer`, found `number`\n",
+                " --> a.tlua:2:11\n",
+                "  |\n",
+                "2 | elapsed = 0.5\n",
+                "  |           ^^^\n",
+                "  |\n",
+                "  = help: declare `elapsed` with a type that accepts both: `elapsed: number`\n",
             )
         );
     }
