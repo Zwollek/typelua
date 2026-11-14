@@ -2,6 +2,7 @@
 
 mod annotations;
 mod expressions;
+mod operators;
 mod statements;
 
 use typelua_syntax::Span;
@@ -50,7 +51,7 @@ const STANDARD_GLOBALS: &[&str] = &[
     "xpcall",
 ];
 
-// Operators, calls, functions and tables are not typed yet; this fits everything.
+// Calls, functions, tables, `and` and `or` are not typed yet; this fits everything.
 const UNTYPED: TypeId = TypeId::ERROR;
 
 pub(crate) struct Checker<'a> {

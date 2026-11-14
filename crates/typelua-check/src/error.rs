@@ -22,6 +22,15 @@ pub enum CheckErrorKind {
     /// A value does not fit the type of its place.
     Mismatch { expected: String, found: String },
 
+    /// An operator does not work on a value of this type.
+    Operator {
+        operator: &'static str,
+        operand: String,
+    },
+
+    /// Two values can never be equal or have no order.
+    Comparison { left: String, right: String },
+
     /// A parameter has no type.
     ParameterNeedsType,
 
@@ -62,6 +71,12 @@ impl fmt::Display for CheckErrorKind {
             Self::DuplicateLabel(name) => write!(f, "duplicate label `{name}`"),
             Self::Mismatch { expected, found } => {
                 write!(f, "expected `{expected}`, found `{found}`")
+            }
+            Self::Operator { operator, operand } => {
+                write!(f, "cannot use `{operator}` on `{operand}`")
+            }
+            Self::Comparison { left, right } => {
+                write!(f, "cannot compare `{left}` with `{right}`")
             }
             Self::ParameterNeedsType => f.write_str("parameter needs a type"),
             Self::UnknownVariableType(name) => write!(f, "type of `{name}` is not known yet"),

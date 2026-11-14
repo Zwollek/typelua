@@ -1,7 +1,8 @@
 mod core;
 mod names;
+mod operators;
 
-use crate::{CheckError, check};
+use crate::{CheckError, CheckErrorKind, check};
 use typelua_syntax::{lex, parse};
 
 fn check_source(source: &str) -> Vec<CheckError> {
@@ -33,4 +34,36 @@ fn helps(source: &str) -> Vec<String> {
 
 fn passes(source: &str) {
     assert_eq!(errors(source), Vec::<String>::new(), "for {source:?}");
+}
+
+const DECLARATIONS: &str = concat!(
+    "local i: integer, n: number, s: string, b: boolean\n",
+    "local a: any, u: unknown, maybe: number?, either: integer | number\n",
+    "local list: {string}, map: { [string]: number }, point: { x: number }\n",
+    "local state: \"on\" | \"off\", f: () -> ()\n",
+);
+
+/// The type of an expression over the variables in `DECLARATIONS`.
+fn type_of(expression: &str) -> String {
+    let source = format!("{DECLARATIONS}local probe: never = {expression}");
+    let mut found_types = Vec::new();
+    for error in check_source(&source) {
+        match error.kind {
+            CheckErrorKind::Mismatch { found, .. } => found_types.push(found),
+            other => panic!("unexpected error for {expression:?}: {other}"),
+        }
+    }
+    assert_eq!(found_types.len(), 1, "for {expression:?}");
+    found_types.remove(0)
+}
+
+/// The errors of an expression over the variables in `DECLARATIONS`.
+fn expression_errors(expression: &str) -> Vec<String> {
+    let source = format!("{DECLARATIONS}local probe: any = {expression}");
+    errors(&source)
+}
+
+fn expression_helps(expression: &str) -> Vec<String> {
+    let source = format!("{DECLARATIONS}local probe: any = {expression}");
+    helps(&source)
 }

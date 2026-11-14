@@ -8,6 +8,7 @@ use typelua_syntax::ast::{
 
 use super::{Checker, UNTYPED};
 use crate::error::CheckErrorKind;
+use crate::relations::is_assignable;
 use crate::scope::Variable;
 use crate::types::TypeId;
 
@@ -224,6 +225,30 @@ impl<'a> Checker<'a> {
         }
     }
 
+    // Lua counts in integers when the start and the step are integers.
+    fn loop_counter(
+        &mut self,
+        start: &Expression,
+        limit: &Expression,
+        step: Option<&Expression>,
+    ) -> TypeId {
+        let mut is_integer = true;
+        for bound in [Some(start), step].into_iter().flatten() {
+            let found = self.infer(bound);
+            if !is_assignable(&self.types, found, TypeId::NUMBER) {
+                self.mismatch(bound.span, TypeId::NUMBER, found, None);
+            } else if self.types.expand(found) != TypeId::INTEGER {
+                is_integer = false;
+            }
+        }
+        self.check(limit, TypeId::NUMBER);
+        if is_integer {
+            TypeId::INTEGER
+        } else {
+            TypeId::NUMBER
+        }
+    }
+
     fn statement(&mut self, statement: &Statement) {
         match &statement.kind {
             StatementKind::Local { variables, values }
@@ -270,13 +295,9 @@ impl<'a> Checker<'a> {
                 step,
                 body,
             } => {
-                self.infer(start);
-                self.infer(limit);
-                if let Some(step) = step {
-                    self.infer(step);
-                }
+                let counter = self.loop_counter(start, limit, step.as_ref());
                 self.enter(body);
-                self.declare(variable.span, true, UNTYPED);
+                self.declare(variable.span, true, counter);
                 self.statements(body);
                 self.scopes.pop();
             }

@@ -10,6 +10,38 @@ pub(crate) fn is_assignable(types: &TypeTable, from: TypeId, to: TypeId) -> bool
     relation.is_assignable(from, to)
 }
 
+pub(crate) fn overlaps(types: &TypeTable, left: TypeId, right: TypeId) -> bool {
+    let (left, right) = (types.expand(left), types.expand(right));
+    if left == right {
+        return true;
+    }
+    match (types.get(left), types.get(right)) {
+        (TypeData::Union(members), _) => {
+            members.iter().any(|&member| overlaps(types, member, right))
+        }
+        (_, TypeData::Union(members)) => {
+            members.iter().any(|&member| overlaps(types, left, member))
+        }
+        (TypeData::Integer, TypeData::Number) | (TypeData::Number, TypeData::Integer) => true,
+        (TypeData::Literal(_), TypeData::String) | (TypeData::String, TypeData::Literal(_)) => true,
+        (TypeData::Table(_), TypeData::Table(_)) => true,
+        (TypeData::Function(_), TypeData::Function(_)) => true,
+        (left, right) => is_open(left) || is_open(right),
+    }
+}
+
+// Types that say too little to rule a value out.
+fn is_open(data: &TypeData) -> bool {
+    matches!(
+        data,
+        TypeData::Any
+            | TypeData::Unknown
+            | TypeData::Error
+            | TypeData::Parameter { .. }
+            | TypeData::Named { .. }
+    )
+}
+
 struct Relation<'a> {
     types: &'a TypeTable,
     assumed: Vec<(TypeId, TypeId)>,

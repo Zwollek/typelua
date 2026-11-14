@@ -1,0 +1,12 @@
+local port = 8080
+local state: "idle" | "running" = "idle"
+local timeout: number? = nil
+
+local greeting = "port: " .. true
+local next_port = port + "1"
+local doubled = timeout * 2
+local mask = 0xFF & 1.5
+
+if state == "runnning" or port == "8080" then
+  print(greeting, next_port, doubled, mask)
+end

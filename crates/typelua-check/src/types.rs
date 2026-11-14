@@ -193,10 +193,26 @@ impl TypeTable {
         &self.aliases[alias.0 as usize]
     }
 
-    pub(crate) fn expand(&self, id: TypeId) -> TypeId {
+    pub(crate) fn expand(&self, mut id: TypeId) -> TypeId {
+        while let TypeData::Named { alias, arguments } = self.get(id)
+            && arguments.is_empty()
+        {
+            id = self.alias(*alias).value;
+        }
+        id
+    }
+
+    pub(crate) fn without_nil(&mut self, id: TypeId) -> TypeId {
+        let id = self.expand(id);
         match self.get(id) {
-            TypeData::Named { alias, arguments } if arguments.is_empty() => {
-                self.alias(*alias).value
+            TypeData::Nil => TypeId::NEVER,
+            TypeData::Union(members) => {
+                let rest: Vec<TypeId> = members
+                    .iter()
+                    .copied()
+                    .filter(|&member| member != TypeId::NIL)
+                    .collect();
+                self.union(&rest)
             }
             _ => id,
         }

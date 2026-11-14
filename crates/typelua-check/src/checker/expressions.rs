@@ -48,15 +48,12 @@ impl Checker<'_> {
                 self.function(body, false);
                 UNTYPED
             }
-            ExpressionKind::Unary { operand, .. } => {
-                self.infer(operand);
-                UNTYPED
-            }
-            ExpressionKind::Binary { left, right, .. } => {
-                self.infer(left);
-                self.infer(right);
-                UNTYPED
-            }
+            ExpressionKind::Unary { operator, operand } => self.unary(*operator, operand),
+            ExpressionKind::Binary {
+                operator,
+                left,
+                right,
+            } => self.binary(*operator, left, right, expression.span),
             ExpressionKind::Field { object, .. } => {
                 self.infer(object);
                 UNTYPED
@@ -148,7 +145,7 @@ impl Checker<'_> {
         }
     }
 
-    fn expects_literal(&self, expected: TypeId) -> bool {
+    pub(super) fn expects_literal(&self, expected: TypeId) -> bool {
         let is_literal =
             |id: TypeId| matches!(self.types.get(self.types.expand(id)), TypeData::Literal(_));
         match self.types.get(self.types.expand(expected)) {
