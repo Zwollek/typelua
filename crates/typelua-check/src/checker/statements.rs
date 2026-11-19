@@ -3,7 +3,6 @@
 use typelua_syntax::Span;
 use typelua_syntax::ast::{
     AttributedName, Block, Expression, ExpressionKind, FunctionBody, Statement, StatementKind,
-    TypeAnnotation,
 };
 
 use super::{Checker, UNTYPED};
@@ -11,6 +10,21 @@ use crate::error::CheckErrorKind;
 use crate::relations::is_assignable;
 use crate::scope::Variable;
 use crate::types::TypeId;
+
+#[derive(Clone, Copy)]
+enum Source<'e> {
+    Value(&'e Expression),
+    Spread(TypeId, Span),
+}
+
+impl Source<'_> {
+    fn span(self) -> Span {
+        match self {
+            Source::Value(value) => value.span,
+            Source::Spread(_, span) => span,
+        }
+    }
+}
 
 impl<'a> Checker<'a> {
     pub(crate) fn block(&mut self, block: &Block) {
@@ -26,7 +40,7 @@ impl<'a> Checker<'a> {
     }
 
     // Labels first, as `goto` can jump forward.
-    fn declare_labels(&mut self, block: &Block) {
+    pub(super) fn declare_labels(&mut self, block: &Block) {
         for statement in &block.statements {
             if let StatementKind::Label { name } = &statement.kind {
                 let is_new = self
@@ -42,13 +56,13 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn statements(&mut self, block: &Block) {
+    pub(super) fn statements(&mut self, block: &Block) {
         for statement in &block.statements {
             self.statement(statement);
         }
     }
 
-    fn declare(&mut self, name: Span, is_const: bool, ty: TypeId) {
+    pub(super) fn declare(&mut self, name: Span, is_const: bool, ty: TypeId) {
         self.scopes.declare(Variable {
             name: self.text(name),
             is_const,
@@ -57,93 +71,72 @@ impl<'a> Checker<'a> {
         });
     }
 
-    pub(super) fn function(&mut self, function: &FunctionBody, is_method: bool) {
-        let outer_start = self.scopes.enter_function();
-        self.scopes.push();
-        self.declare_labels(&function.body);
-        let generics = self.fresh_parameters(&function.generics);
-        self.declare_parameters(&function.generics, &generics);
-        self.declare_aliases(&function.body);
-
-        if is_method {
-            self.scopes.declare(Variable {
-                name: b"self",
-                is_const: false,
-                ty: Some(UNTYPED),
-                is_inferred: false,
-            });
-        }
-        for parameter in &function.parameters {
-            let ty = self.parameter_type(&parameter.annotation, parameter.name.span);
-            self.declare(parameter.name.span, false, ty);
-        }
-        if let Some(vararg) = &function.vararg {
-            let span = match vararg.name {
-                Some(name) => Span::new(vararg.span.start, name.span.end),
-                None => vararg.span,
+    fn sources<'e>(&mut self, values: &'e [Expression], count: usize) -> Vec<Option<Source<'e>>> {
+        let (singles, spread) = match values.split_last() {
+            Some((last, rest)) => match self.results_of(last) {
+                Some(results) => (rest, Some((results, last.span))),
+                None => (values, None),
+            },
+            None => (values, None),
+        };
+        let mut sources = Vec::new();
+        for index in 0..count {
+            let source = match (singles.get(index), &spread) {
+                (Some(value), _) => Some(Source::Value(value)),
+                (None, Some((results, span))) => {
+                    Some(Source::Spread(results.at(index - singles.len()), *span))
+                }
+                (None, None) => None,
             };
-            self.parameter_type(&vararg.annotation, span);
-            if let Some(name) = vararg.name {
-                self.declare(name.span, false, UNTYPED);
-            }
+            sources.push(source);
         }
-
-        self.statements(&function.body);
-        self.scopes.pop();
-        self.scopes.leave_function(outer_start);
+        for value in singles.iter().skip(count) {
+            self.infer(value);
+        }
+        sources
     }
 
-    fn parameter_type(&mut self, annotation: &Option<TypeAnnotation>, parameter: Span) -> TypeId {
-        if let Some(annotation) = annotation {
-            return self.resolve(&annotation.value);
+    fn infer_source(&mut self, source: Source) -> TypeId {
+        match source {
+            Source::Value(value) => self.infer(value),
+            Source::Spread(ty, _) => ty,
         }
-        let name = self.name(parameter);
-        self.error_with_help(
-            CheckErrorKind::ParameterNeedsType,
-            parameter,
-            format!("add a type like `{name}: number`, or `{name}: any` to accept any value"),
-        );
-        TypeId::ERROR
+    }
+
+    fn source_fits(&mut self, source: Source, expected: TypeId) -> Option<TypeId> {
+        match source {
+            Source::Value(value) => self.fits(value, expected),
+            Source::Spread(ty, _) => (!is_assignable(&self.types, ty, expected)).then_some(ty),
+        }
     }
 
     fn declaration(&mut self, variables: &[AttributedName], values: &[Expression]) {
-        // A call or `...` at the end gives values to the names after it.
-        let is_open = values.last().is_some_and(|value| {
-            matches!(
-                value.kind,
-                ExpressionKind::Call { .. }
-                    | ExpressionKind::MethodCall { .. }
-                    | ExpressionKind::Vararg
-            )
-        });
-
         // Values first: in `local x = x` the right `x` is the outer one.
+        let sources = self.sources(values, variables.len());
         let mut types = Vec::new();
-        for (index, variable) in variables.iter().enumerate() {
+        for (variable, source) in variables.iter().zip(sources) {
             let annotated = variable
                 .annotation
                 .as_ref()
                 .map(|annotation| self.resolve(&annotation.value));
-            let ty = match (annotated, values.get(index)) {
-                (Some(expected), Some(value)) => {
-                    self.check(value, expected);
+            let ty = match (annotated, source) {
+                (Some(expected), Some(source)) => {
+                    if let Some(found) = self.source_fits(source, expected) {
+                        self.mismatch(source.span(), expected, found, None);
+                    }
                     Some(expected)
                 }
                 (Some(expected), None) => Some(expected),
-                (None, Some(value)) => {
-                    let found = self.infer(value);
+                (None, Some(source)) => {
+                    let found = self.infer_source(source);
                     // `local x = nil` waits for its first assignment.
                     let waits = found == TypeId::NIL && variable.attribute.is_none();
                     if waits { None } else { Some(found) }
                 }
-                (None, None) if is_open => Some(UNTYPED),
                 (None, None) if variable.attribute.is_some() => Some(TypeId::NIL),
                 (None, None) => None,
             };
             types.push(ty);
-        }
-        for value in values.iter().skip(variables.len()) {
-            self.infer(value);
         }
 
         for (variable, ty) in variables.iter().zip(types) {
@@ -158,22 +151,19 @@ impl<'a> Checker<'a> {
 
     fn assignment(&mut self, targets: &[Expression], values: &[Expression]) {
         // Every value is read before any target changes.
+        let sources = self.sources(values, targets.len());
         let mut first_types = Vec::new();
-        for (index, target) in targets.iter().enumerate() {
-            let value = values.get(index);
+        for (target, source) in targets.iter().zip(sources) {
             if target.kind != ExpressionKind::Name {
                 self.infer(target);
-                if let Some(value) = value {
-                    self.infer(value);
+                if let Some(source) = source {
+                    self.infer_source(source);
                 }
                 continue;
             }
-            if let Some(found) = self.assign(target.span, value) {
+            if let Some(found) = self.assign(target.span, source) {
                 first_types.push((target.span, found));
             }
-        }
-        for value in values.iter().skip(targets.len()) {
-            self.infer(value);
         }
 
         for (target, found) in first_types {
@@ -183,7 +173,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn assign(&mut self, target: Span, value: Option<&Expression>) -> Option<TypeId> {
+    fn target(&mut self, target: Span) -> (Option<TypeId>, bool) {
         let name = self.text(target);
         let (is_const, ty, is_inferred) = match self.scopes.variable(name) {
             Some(variable) => (variable.is_const, variable.ty, variable.is_inferred),
@@ -195,13 +185,17 @@ impl<'a> Checker<'a> {
                 target,
             );
         }
+        (ty, is_inferred)
+    }
 
-        let value = value?;
+    fn assign(&mut self, target: Span, source: Option<Source>) -> Option<TypeId> {
+        let (ty, is_inferred) = self.target(target);
+        let source = source?;
         let Some(expected) = ty else {
-            let found = self.infer(value);
+            let found = self.infer_source(source);
             return (found != TypeId::NIL).then_some(found);
         };
-        if let Some(found) = self.fits(value, expected) {
+        if let Some(found) = self.source_fits(source, expected) {
             let help = is_inferred.then(|| {
                 let both = self.types.union(&[expected, found]);
                 let name = self.name(target);
@@ -210,7 +204,7 @@ impl<'a> Checker<'a> {
                     self.display(both)
                 )
             });
-            self.mismatch(value.span, expected, found, help);
+            self.mismatch(source.span(), expected, found, help);
         }
         None
     }
@@ -221,6 +215,23 @@ impl<'a> Checker<'a> {
             None => {
                 self.error(CheckErrorKind::UndefinedVariable(self.name(target)), target);
                 false
+            }
+        }
+    }
+
+    fn function_assignment(&mut self, name: Span, body: &FunctionBody) {
+        let (ty, _) = self.target(name);
+        let found = self.function(body, false, ty, None);
+        match ty {
+            Some(expected) => {
+                if !is_assignable(&self.types, found, expected) {
+                    self.mismatch(name, expected, found, None);
+                }
+            }
+            None => {
+                if let Some(variable) = self.scopes.variable(self.text(name)) {
+                    variable.ty = Some(found);
+                }
             }
         }
     }
@@ -258,13 +269,21 @@ impl<'a> Checker<'a> {
             }
             StatementKind::GlobalFunction { name, body }
             | StatementKind::LocalFunction { name, body } => {
-                self.declare(name.span, false, UNTYPED);
-                self.function(body, false);
+                self.declare(name.span, false, TypeId::ERROR);
+                let ty = self.function(body, false, None, Some(name.span));
+                if let Some(variable) = self.scopes.variable(self.text(name.span)) {
+                    variable.ty = Some(ty);
+                }
             }
             StatementKind::Assign { targets, values } => self.assignment(targets, values),
-            StatementKind::Call(call) => {
-                self.infer(call);
-            }
+            StatementKind::Call(call) => match &call.kind {
+                ExpressionKind::Call { callee, arguments } => {
+                    self.call(callee, arguments, call.span, false);
+                }
+                _ => {
+                    self.infer(call);
+                }
+            },
             StatementKind::Do { body } => self.block(body),
             StatementKind::While { condition, body } => {
                 self.infer(condition);
@@ -320,17 +339,12 @@ impl<'a> Checker<'a> {
             StatementKind::Function { name, body } => {
                 let variable = name.path[0].span;
                 if name.path.len() == 1 && name.method.is_none() {
-                    self.assign(variable, None);
-                    if let Some(declared) = self.scopes.variable(self.text(variable))
-                        && declared.ty.is_none()
-                    {
-                        declared.ty = Some(UNTYPED);
-                    }
+                    self.function_assignment(variable, body);
                 } else {
                     // `function a.b()` changes a field of `a`.
                     self.read(variable);
+                    self.function(body, name.method.is_some(), None, None);
                 }
-                self.function(body, name.method.is_some());
             }
             StatementKind::Goto { label } => {
                 if !self.scopes.is_label(self.text(label.span)) {
@@ -340,11 +354,7 @@ impl<'a> Checker<'a> {
                     );
                 }
             }
-            StatementKind::Return { values } => {
-                for value in values {
-                    self.infer(value);
-                }
-            }
+            StatementKind::Return { values } => self.returns(values, statement.span),
             StatementKind::Break
             | StatementKind::Label { .. }
             | StatementKind::TypeAlias { .. }

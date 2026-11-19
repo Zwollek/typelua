@@ -244,7 +244,7 @@ impl<'a> Checker<'a> {
         })
     }
 
-    fn resolve_results(&mut self, results: &ResultTypes) -> TypeList {
+    pub(super) fn resolve_results(&mut self, results: &ResultTypes) -> TypeList {
         TypeList {
             types: results
                 .types

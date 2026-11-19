@@ -1,0 +1,32 @@
+local function scale(value: number, factor)
+  return value
+end
+
+local function area(width: number, height: number): number
+  return width * height
+end
+
+local square = area(3)
+local labelled = area("3", 4)
+
+local callback: ((number) -> ())? = nil
+callback(1)
+
+local function countdown(from: integer)
+  if from == 0 then return 0 end
+  return 1 + countdown(from - 1)
+end
+
+local function name_of(id: integer): string
+  return id
+end
+
+local function sign(value: number): integer
+  if value > 0 then
+    return 1
+  elseif value < 0 then
+    return -1
+  end
+end
+
+print(scale, square, labelled, countdown, name_of, sign)

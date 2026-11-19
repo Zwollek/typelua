@@ -44,10 +44,7 @@ impl Checker<'_> {
                 self.infer(value);
                 self.resolve(&target.value)
             }
-            ExpressionKind::Function(body) => {
-                self.function(body, false);
-                UNTYPED
-            }
+            ExpressionKind::Function(body) => self.function(body, false, None, None),
             ExpressionKind::Unary { operator, operand } => self.unary(*operator, operand),
             ExpressionKind::Binary {
                 operator,
@@ -64,9 +61,7 @@ impl Checker<'_> {
                 UNTYPED
             }
             ExpressionKind::Call { callee, arguments } => {
-                self.infer(callee);
-                self.infer_all(arguments);
-                UNTYPED
+                self.call(callee, arguments, expression.span, true).at(0)
             }
             ExpressionKind::MethodCall {
                 object, arguments, ..
@@ -89,11 +84,12 @@ impl Checker<'_> {
                 }
                 UNTYPED
             }
-            ExpressionKind::Vararg | ExpressionKind::Error => UNTYPED,
+            ExpressionKind::Vararg => self.vararg(),
+            ExpressionKind::Error => TypeId::ERROR,
         }
     }
 
-    fn infer_all(&mut self, expressions: &[Expression]) {
+    pub(super) fn infer_all(&mut self, expressions: &[Expression]) {
         for expression in expressions {
             self.infer(expression);
         }
@@ -136,6 +132,7 @@ impl Checker<'_> {
                 self.types
                     .literal(String::from_utf8_lossy(content).into_owned())
             }
+            ExpressionKind::Function(body) => self.function(body, false, Some(expected), None),
             _ => self.infer(expression),
         };
         if is_assignable(&self.types, found, expected) {

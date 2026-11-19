@@ -2,11 +2,13 @@
 
 mod annotations;
 mod expressions;
+mod functions;
 mod operators;
 mod statements;
 
 use typelua_syntax::Span;
 
+use self::functions::FunctionState;
 use crate::error::{CheckError, CheckErrorKind};
 use crate::scope::Scopes;
 use crate::types::{TypeId, TypeTable};
@@ -51,13 +53,15 @@ const STANDARD_GLOBALS: &[&str] = &[
     "xpcall",
 ];
 
-// Calls, functions, tables, `and` and `or` are not typed yet; this fits everything.
+// Tables, methods, `and` and `or` are not typed yet; this fits everything.
 const UNTYPED: TypeId = TypeId::ERROR;
 
 pub(crate) struct Checker<'a> {
     source: &'a [u8],
     types: TypeTable,
     scopes: Scopes<'a>,
+    functions: Vec<FunctionState>,
+    pending: Vec<TypeId>,
     errors: Vec<CheckError>,
 }
 
@@ -67,6 +71,8 @@ impl<'a> Checker<'a> {
             source,
             types: TypeTable::new(),
             scopes: Scopes::default(),
+            functions: vec![FunctionState::chunk()],
+            pending: Vec::new(),
             errors: Vec::new(),
         }
     }

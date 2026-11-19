@@ -54,10 +54,21 @@ pub(crate) struct FunctionType {
     pub(crate) results: TypeList,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub(crate) struct TypeList {
     pub(crate) types: Vec<TypeId>,
     pub(crate) rest: Option<TypeId>,
+}
+
+impl TypeList {
+    pub(crate) fn get(&self, index: usize) -> Option<TypeId> {
+        self.types.get(index).copied().or(self.rest)
+    }
+
+    // A position past the end holds `nil`.
+    pub(crate) fn at(&self, index: usize) -> TypeId {
+        self.get(index).unwrap_or(TypeId::NIL)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

@@ -1,6 +1,6 @@
 //! Relations between types.
 
-use crate::types::{TypeData, TypeId, TypeTable};
+use crate::types::{FunctionType, TypeData, TypeId, TypeTable};
 
 pub(crate) fn is_assignable(types: &TypeTable, from: TypeId, to: TypeId) -> bool {
     let mut relation = Relation {
@@ -79,7 +79,64 @@ impl Relation<'_> {
                 .any(|&member| self.is_assignable(from, member)),
             (TypeData::Integer, TypeData::Number) => true,
             (TypeData::Literal(_), TypeData::String) => true,
+            (TypeData::Function(from), TypeData::Function(to)) => self.function_fits(from, to),
             _ => false,
+        }
+    }
+
+    fn fits_either_way(&mut self, left: TypeId, right: TypeId) -> bool {
+        self.is_assignable(left, right) || self.is_assignable(right, left)
+    }
+
+    fn function_fits(&mut self, from: &FunctionType, to: &FunctionType) -> bool {
+        // Generic functions fit only themselves.
+        if !from.generics.is_empty() || !to.generics.is_empty() {
+            return false;
+        }
+
+        let count = from.parameters.types.len().max(to.parameters.types.len());
+        for index in 0..count {
+            // Fewer parameters are fine.
+            let Some(wanted) = from.parameters.get(index) else {
+                continue;
+            };
+            let fits = match to.parameters.get(index) {
+                Some(given) => self.fits_either_way(given, wanted),
+                None => self.is_assignable(TypeId::NIL, wanted),
+            };
+            if !fits {
+                return false;
+            }
+        }
+        if let (Some(wanted), Some(given)) = (from.parameters.rest, to.parameters.rest)
+            && !self.fits_either_way(given, wanted)
+        {
+            return false;
+        }
+
+        // `()` takes any results.
+        let (found, expected) = (&from.results, &to.results);
+        if expected.types.is_empty() && expected.rest.is_none() {
+            return true;
+        }
+        if expected.rest.is_none()
+            && (found.rest.is_some() || found.types.len() > expected.types.len())
+        {
+            return false;
+        }
+        for (index, &expected) in expected.types.iter().enumerate() {
+            if !self.is_assignable(found.at(index), expected) {
+                return false;
+            }
+        }
+        match expected.rest {
+            Some(rest) => {
+                let extra = found.types.iter().skip(expected.types.len());
+                extra
+                    .chain(&found.rest)
+                    .all(|&ty| self.is_assignable(ty, rest))
+            }
+            None => true,
         }
     }
 }

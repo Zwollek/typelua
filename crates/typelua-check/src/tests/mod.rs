@@ -1,4 +1,5 @@
 mod core;
+mod functions;
 mod names;
 mod operators;
 
@@ -45,7 +46,12 @@ const DECLARATIONS: &str = concat!(
 
 /// The type of an expression over the variables in `DECLARATIONS`.
 fn type_of(expression: &str) -> String {
-    let source = format!("{DECLARATIONS}local probe: never = {expression}");
+    type_after(DECLARATIONS, expression)
+}
+
+/// The type of an expression at the end of `source`.
+fn type_after(source: &str, expression: &str) -> String {
+    let source = format!("{source}\nlocal probe: never = {expression}");
     let mut found_types = Vec::new();
     for error in check_source(&source) {
         match error.kind {

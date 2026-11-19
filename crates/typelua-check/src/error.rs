@@ -31,6 +31,15 @@ pub enum CheckErrorKind {
     /// Two values can never be equal or have no order.
     Comparison { left: String, right: String },
 
+    /// A value that is not a function is called.
+    NotCallable(String),
+
+    /// A call or a `return` has too many or too few values.
+    Count { expected: String, found: usize },
+
+    /// A function without a result type uses the result of calling itself.
+    RecursiveFunction,
+
     /// A parameter has no type.
     ParameterNeedsType,
 
@@ -78,6 +87,9 @@ impl fmt::Display for CheckErrorKind {
             Self::Comparison { left, right } => {
                 write!(f, "cannot compare `{left}` with `{right}`")
             }
+            Self::NotCallable(callee) => write!(f, "cannot call `{callee}`"),
+            Self::Count { expected, found } => write!(f, "expected {expected}, found {found}"),
+            Self::RecursiveFunction => f.write_str("recursive function needs a result type"),
             Self::ParameterNeedsType => f.write_str("parameter needs a type"),
             Self::UnknownVariableType(name) => write!(f, "type of `{name}` is not known yet"),
             Self::UnknownType(name) => write!(f, "unknown type `{name}`"),

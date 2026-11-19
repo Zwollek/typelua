@@ -1,0 +1,393 @@
+//! Functions, calls and lists of values.
+
+use typelua_syntax::Span;
+use typelua_syntax::ast::{
+    Block, Expression, ExpressionKind, FunctionBody, StatementKind, TypeAnnotation,
+};
+
+use super::{Checker, UNTYPED};
+use crate::error::CheckErrorKind;
+use crate::relations::is_assignable;
+use crate::scope::Variable;
+use crate::types::{FunctionType, TableType, TypeData, TypeId, TypeList};
+
+pub(super) struct FunctionState {
+    declared: Option<TypeList>,
+    returns: Vec<TypeList>,
+    vararg: Option<TypeId>,
+}
+
+impl FunctionState {
+    // A file takes `...`.
+    pub(super) fn chunk() -> Self {
+        Self {
+            declared: None,
+            returns: Vec::new(),
+            vararg: Some(TypeId::ANY),
+        }
+    }
+}
+
+fn rest_of(ty: TypeId) -> TypeList {
+    TypeList {
+        types: Vec::new(),
+        rest: Some(ty),
+    }
+}
+
+fn always_returns(block: &Block) -> bool {
+    let Some(last) = block.statements.last() else {
+        return false;
+    };
+    match &last.kind {
+        StatementKind::Return { .. } => true,
+        StatementKind::Do { body } => always_returns(body),
+        StatementKind::If {
+            branches,
+            else_body: Some(else_body),
+        } => {
+            branches.iter().all(|branch| always_returns(&branch.body)) && always_returns(else_body)
+        }
+        _ => false,
+    }
+}
+
+impl Checker<'_> {
+    // `own_name` is the variable of `local function f`, which the body can call.
+    pub(super) fn function(
+        &mut self,
+        function: &FunctionBody,
+        is_method: bool,
+        expected: Option<TypeId>,
+        own_name: Option<Span>,
+    ) -> TypeId {
+        let hint = self.function_hint(expected);
+        let outer_start = self.scopes.enter_function();
+        self.scopes.push();
+        self.declare_labels(&function.body);
+        let generics = self.fresh_parameters(&function.generics);
+        self.declare_parameters(&function.generics, &generics);
+        self.declare_aliases(&function.body);
+
+        let mut types = Vec::new();
+        for (index, parameter) in function.parameters.iter().enumerate() {
+            let expected = hint.as_ref().and_then(|hint| hint.parameters.get(index));
+            types.push(self.parameter_type(&parameter.annotation, parameter.name.span, expected));
+        }
+        let mut rest = None;
+        if let Some(vararg) = &function.vararg {
+            let span = match vararg.name {
+                Some(name) => Span::new(vararg.span.start, name.span.end),
+                None => vararg.span,
+            };
+            let expected = hint.as_ref().and_then(|hint| hint.parameters.rest);
+            rest = Some(self.parameter_type(&vararg.annotation, span, expected));
+        }
+        let parameters = TypeList { types, rest };
+        let declared = match &function.results {
+            Some(results) => Some(self.resolve_results(&results.value)),
+            None => hint.map(|hint| hint.results),
+        };
+
+        let mut is_pending = false;
+        if let Some(name) = own_name {
+            // The results are not known inside the body.
+            let results = declared.clone().unwrap_or_else(|| rest_of(TypeId::ERROR));
+            let provisional = self.types.function(FunctionType {
+                generics: generics.clone(),
+                parameters: parameters.clone(),
+                results,
+            });
+            if let Some(variable) = self.scopes.variable(self.text(name)) {
+                variable.ty = Some(provisional);
+            }
+            if declared.is_none() {
+                self.pending.push(provisional);
+                is_pending = true;
+            }
+        }
+
+        if is_method {
+            self.scopes.declare(Variable {
+                name: b"self",
+                is_const: false,
+                ty: Some(UNTYPED),
+                is_inferred: false,
+            });
+        }
+        for (parameter, &ty) in function.parameters.iter().zip(&parameters.types) {
+            self.declare(parameter.name.span, false, ty);
+        }
+        if let Some(name) = function.vararg.as_ref().and_then(|vararg| vararg.name) {
+            let pack = self.types.table(TableType {
+                fields: vec![("n".to_string(), TypeId::INTEGER)],
+                indexer: Some((TypeId::INTEGER, rest.unwrap_or(TypeId::ERROR))),
+            });
+            self.declare(name.span, false, pack);
+        }
+
+        self.functions.push(FunctionState {
+            declared: declared.clone(),
+            returns: Vec::new(),
+            vararg: rest,
+        });
+        self.statements(&function.body);
+        let returns = match self.functions.pop() {
+            Some(state) => state.returns,
+            None => Vec::new(),
+        };
+        self.scopes.pop();
+        self.scopes.leave_function(outer_start);
+        if is_pending {
+            self.pending.pop();
+        }
+
+        let results = match declared {
+            Some(declared) => declared,
+            None => self.inferred_results(returns, &function.body),
+        };
+        self.types.function(FunctionType {
+            generics,
+            parameters,
+            results,
+        })
+    }
+
+    fn function_hint(&self, expected: Option<TypeId>) -> Option<FunctionType> {
+        let expected = self.types.expand(expected?);
+        let function = match self.types.get(expected) {
+            TypeData::Function(function) => function,
+            TypeData::Union(members) => {
+                let mut functions = members.iter().filter_map(|&member| {
+                    match self.types.get(self.types.expand(member)) {
+                        TypeData::Function(function) => Some(function),
+                        _ => None,
+                    }
+                });
+                let only = functions.next()?;
+                if functions.next().is_some() {
+                    return None;
+                }
+                only
+            }
+            _ => return None,
+        };
+        function.generics.is_empty().then(|| function.clone())
+    }
+
+    fn parameter_type(
+        &mut self,
+        annotation: &Option<TypeAnnotation>,
+        parameter: Span,
+        expected: Option<TypeId>,
+    ) -> TypeId {
+        if let Some(annotation) = annotation {
+            return self.resolve(&annotation.value);
+        }
+        if let Some(expected) = expected {
+            return expected;
+        }
+        let name = self.name(parameter);
+        self.error_with_help(
+            CheckErrorKind::ParameterNeedsType,
+            parameter,
+            format!("add a type like `{name}: number`, or `{name}: any` to accept any value"),
+        );
+        TypeId::ERROR
+    }
+
+    fn inferred_results(&mut self, mut returns: Vec<TypeList>, body: &Block) -> TypeList {
+        // Reaching the end of the body returns nothing.
+        if !returns.is_empty() && !always_returns(body) {
+            returns.push(TypeList::default());
+        }
+        let count = returns
+            .iter()
+            .map(|list| list.types.len())
+            .max()
+            .unwrap_or(0);
+        let mut types = Vec::new();
+        for index in 0..count {
+            let members: Vec<TypeId> = returns.iter().map(|list| list.at(index)).collect();
+            types.push(self.types.union(&members));
+        }
+        let rests: Vec<TypeId> = returns.iter().filter_map(|list| list.rest).collect();
+        let rest = if rests.is_empty() {
+            None
+        } else {
+            Some(self.types.union(&rests))
+        };
+        TypeList { types, rest }
+    }
+
+    pub(super) fn returns(&mut self, values: &[Expression], span: Span) {
+        let declared = self
+            .functions
+            .last()
+            .and_then(|state| state.declared.clone());
+        match declared {
+            Some(declared) => self.check_list(values, &declared, "result", span),
+            None => {
+                let list = self.infer_list(values);
+                if let Some(state) = self.functions.last_mut() {
+                    state.returns.push(list);
+                }
+            }
+        }
+    }
+
+    pub(super) fn vararg(&self) -> TypeId {
+        self.functions
+            .last()
+            .and_then(|state| state.vararg)
+            .unwrap_or(TypeId::ERROR)
+    }
+
+    // `is_used` is false for a call that is a statement.
+    pub(super) fn call(
+        &mut self,
+        callee: &Expression,
+        arguments: &[Expression],
+        span: Span,
+        is_used: bool,
+    ) -> TypeList {
+        let callee_type = self.infer(callee);
+        let expanded = self.types.expand(callee_type);
+        let function = match self.types.get(expanded) {
+            TypeData::Function(function) => function.clone(),
+            TypeData::Any | TypeData::Error => {
+                self.infer_all(arguments);
+                return rest_of(expanded);
+            }
+            _ => {
+                self.infer_all(arguments);
+                let kind = CheckErrorKind::NotCallable(self.display(callee_type));
+                let is_optional = is_assignable(&self.types, TypeId::NIL, callee_type);
+                if is_optional && callee_type != TypeId::NIL {
+                    let help = "this value can be `nil`; check for `nil` first".to_string();
+                    self.error_with_help(kind, callee.span, help);
+                } else {
+                    self.error(kind, callee.span);
+                }
+                return rest_of(TypeId::ERROR);
+            }
+        };
+        // Calls of generic functions are not checked yet.
+        if !function.generics.is_empty() {
+            self.infer_all(arguments);
+            return rest_of(UNTYPED);
+        }
+
+        self.check_list(arguments, &function.parameters, "argument", span);
+        if self.pending.contains(&callee_type) {
+            if is_used {
+                self.error_with_help(
+                    CheckErrorKind::RecursiveFunction,
+                    span,
+                    "write the result type after the parameters, like `): number`".to_string(),
+                );
+            }
+            return rest_of(TypeId::ERROR);
+        }
+        function.results
+    }
+
+    pub(super) fn results_of(&mut self, expression: &Expression) -> Option<TypeList> {
+        match &expression.kind {
+            ExpressionKind::Call { callee, arguments } => {
+                Some(self.call(callee, arguments, expression.span, true))
+            }
+            ExpressionKind::MethodCall {
+                object, arguments, ..
+            } => {
+                self.infer(object);
+                self.infer_all(arguments);
+                Some(rest_of(UNTYPED))
+            }
+            ExpressionKind::Vararg => Some(rest_of(self.vararg())),
+            _ => None,
+        }
+    }
+
+    // A call or `...` at the end of a list gives all its values.
+    pub(super) fn infer_list(&mut self, values: &[Expression]) -> TypeList {
+        let mut list = TypeList::default();
+        for (index, value) in values.iter().enumerate() {
+            let is_last = index + 1 == values.len();
+            if is_last && let Some(spread) = self.results_of(value) {
+                list.types.extend(spread.types);
+                list.rest = spread.rest;
+            } else {
+                list.types.push(self.infer(value));
+            }
+        }
+        list
+    }
+
+    pub(super) fn check_list(
+        &mut self,
+        values: &[Expression],
+        expected: &TypeList,
+        what: &'static str,
+        whole: Span,
+    ) {
+        let mut found = values.len();
+        let mut is_open = false;
+        let mut first_extra = None;
+        for (index, value) in values.iter().enumerate() {
+            let is_last = index + 1 == values.len();
+            if is_last && let Some(spread) = self.results_of(value) {
+                found = index + spread.types.len();
+                is_open = spread.rest.is_some();
+                // Values a call gives past the end of the list are dropped.
+                for (offset, &ty) in spread.types.iter().enumerate() {
+                    if let Some(expected) = expected.get(index + offset)
+                        && !is_assignable(&self.types, ty, expected)
+                    {
+                        self.mismatch(value.span, expected, ty, None);
+                    }
+                }
+                if let Some(rest) = spread.rest {
+                    for &expected in expected.types.iter().skip(found) {
+                        if !is_assignable(&self.types, rest, expected) {
+                            self.mismatch(value.span, expected, rest, None);
+                        }
+                    }
+                }
+                continue;
+            }
+            match expected.get(index) {
+                Some(expected) => self.check(value, expected),
+                None => {
+                    self.infer(value);
+                    first_extra.get_or_insert(value.span);
+                }
+            }
+        }
+
+        // Trailing positions that take `nil` are optional.
+        let required = expected
+            .types
+            .iter()
+            .rposition(|&ty| !is_assignable(&self.types, TypeId::NIL, ty))
+            .map_or(0, |index| index + 1);
+        let is_short = !is_open && found < required;
+        if first_extra.is_none() && !is_short {
+            return;
+        }
+        let total = expected.types.len();
+        let (count, most) = if expected.rest.is_some() {
+            (format!("at least {required}"), required)
+        } else if required == total {
+            (total.to_string(), total)
+        } else {
+            (format!("{required} to {total}"), total)
+        };
+        let plural = if most == 1 { "" } else { "s" };
+        let kind = CheckErrorKind::Count {
+            expected: format!("{count} {what}{plural}"),
+            found,
+        };
+        self.error(kind, first_extra.unwrap_or(whole));
+    }
+}
