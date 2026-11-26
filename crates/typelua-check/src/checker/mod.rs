@@ -1,8 +1,10 @@
 //! The checker and the helpers its parts share.
 
 mod annotations;
+mod builtins;
 mod expressions;
 mod functions;
+mod narrow;
 mod operators;
 mod statements;
 
@@ -53,7 +55,7 @@ const STANDARD_GLOBALS: &[&str] = &[
     "xpcall",
 ];
 
-// Tables, methods, `and` and `or` are not typed yet; this fits everything.
+// Tables and methods are not typed yet; this fits everything.
 const UNTYPED: TypeId = TypeId::ERROR;
 
 pub(crate) struct Checker<'a> {
@@ -62,6 +64,8 @@ pub(crate) struct Checker<'a> {
     scopes: Scopes<'a>,
     functions: Vec<FunctionState>,
     pending: Vec<TypeId>,
+    assigned: Vec<&'a [u8]>,
+    shared: usize,
     errors: Vec<CheckError>,
 }
 
@@ -73,6 +77,8 @@ impl<'a> Checker<'a> {
             scopes: Scopes::default(),
             functions: vec![FunctionState::chunk()],
             pending: Vec::new(),
+            assigned: Vec::new(),
+            shared: 0,
             errors: Vec::new(),
         }
     }

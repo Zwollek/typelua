@@ -26,20 +26,10 @@ pub(crate) fn overlaps(types: &TypeTable, left: TypeId, right: TypeId) -> bool {
         (TypeData::Literal(_), TypeData::String) | (TypeData::String, TypeData::Literal(_)) => true,
         (TypeData::Table(_), TypeData::Table(_)) => true,
         (TypeData::Function(_), TypeData::Function(_)) => true,
-        (left, right) => is_open(left) || is_open(right),
+        (TypeData::True | TypeData::False, TypeData::Boolean) => true,
+        (TypeData::Boolean, TypeData::True | TypeData::False) => true,
+        (left, right) => left.is_open() || right.is_open(),
     }
-}
-
-// Types that say too little to rule a value out.
-fn is_open(data: &TypeData) -> bool {
-    matches!(
-        data,
-        TypeData::Any
-            | TypeData::Unknown
-            | TypeData::Error
-            | TypeData::Parameter { .. }
-            | TypeData::Named { .. }
-    )
 }
 
 struct Relation<'a> {
@@ -79,6 +69,7 @@ impl Relation<'_> {
                 .any(|&member| self.is_assignable(from, member)),
             (TypeData::Integer, TypeData::Number) => true,
             (TypeData::Literal(_), TypeData::String) => true,
+            (TypeData::True | TypeData::False, TypeData::Boolean) => true,
             (TypeData::Function(from), TypeData::Function(to)) => self.function_fits(from, to),
             _ => false,
         }

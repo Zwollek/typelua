@@ -28,7 +28,7 @@ fn built_in(name: &[u8]) -> Option<TypeId> {
         .map(|&(_, id)| id)
 }
 
-pub(super) fn string_content(text: &[u8]) -> &[u8] {
+fn string_content(text: &[u8]) -> &[u8] {
     let quote = match text.first() {
         Some(b'[') => 2 + text[1..].iter().take_while(|&&byte| byte == b'=').count(),
         _ => 1,
@@ -37,6 +37,82 @@ pub(super) fn string_content(text: &[u8]) -> &[u8] {
         return &[];
     }
     &text[quote..text.len() - quote]
+}
+
+pub(super) fn string_value(text: &[u8]) -> String {
+    let content = string_content(text);
+    if text.first() == Some(&b'[') {
+        // A long string drops a line break right after its opening bracket.
+        let content = match content {
+            [b'\r', b'\n', rest @ ..] | [b'\n', b'\r', rest @ ..] => rest,
+            [b'\n' | b'\r', rest @ ..] => rest,
+            _ => content,
+        };
+        return String::from_utf8_lossy(content).into_owned();
+    }
+
+    let mut bytes = Vec::new();
+    let mut index = 0;
+    while index < content.len() {
+        let byte = content[index];
+        index += 1;
+        if byte != b'\\' {
+            bytes.push(byte);
+            continue;
+        }
+        let Some(&escape) = content.get(index) else {
+            break;
+        };
+        index += 1;
+        match escape {
+            b'a' => bytes.push(0x07),
+            b'b' => bytes.push(0x08),
+            b'f' => bytes.push(0x0C),
+            b'n' => bytes.push(b'\n'),
+            b'r' => bytes.push(b'\r'),
+            b't' => bytes.push(b'\t'),
+            b'v' => bytes.push(0x0B),
+            b'z' => {
+                while content.get(index).is_some_and(u8::is_ascii_whitespace) {
+                    index += 1;
+                }
+            }
+            b'x' => {
+                let digits = content.get(index..index + 2).unwrap_or_default();
+                index += digits.len();
+                bytes.push(number(digits, 16) as u8);
+            }
+            b'0'..=b'9' => {
+                let start = index - 1;
+                while index < start + 3 && content.get(index).is_some_and(u8::is_ascii_digit) {
+                    index += 1;
+                }
+                bytes.push(number(&content[start..index], 10) as u8);
+            }
+            b'u' => {
+                let rest = &content[index..];
+                let end = rest.iter().position(|&byte| byte == b'}').unwrap_or(0);
+                let code = number(rest.get(1..end).unwrap_or_default(), 16);
+                index += end + 1;
+                if let Some(character) = char::from_u32(code) {
+                    let mut buffer = [0; 4];
+                    bytes.extend(character.encode_utf8(&mut buffer).bytes());
+                }
+            }
+            // A backslash, a quote or a line break stands for itself.
+            other => bytes.push(other),
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn number(digits: &[u8], radix: u32) -> u32 {
+    let mut value: u32 = 0;
+    for &digit in digits {
+        let digit = char::from(digit).to_digit(radix).unwrap_or(0);
+        value = value.wrapping_mul(radix).wrapping_add(digit);
+    }
+    value
 }
 
 impl<'a> Checker<'a> {
@@ -136,9 +212,7 @@ impl<'a> Checker<'a> {
         match &expression.kind {
             TypeExpressionKind::Nil => TypeId::NIL,
             TypeExpressionKind::String => {
-                let content = string_content(self.text(expression.span));
-                self.types
-                    .literal(String::from_utf8_lossy(content).into_owned())
+                self.types.literal(string_value(self.text(expression.span)))
             }
             TypeExpressionKind::Name { path, arguments } => {
                 let arguments: Vec<TypeId> = arguments

@@ -246,7 +246,7 @@ fn a_union_takes_each_of_its_members() {
 fn a_union_fits_only_what_takes_every_member() {
     passes("local x: integer | string = 1\nlocal y: number | string | nil = x");
     assert_eq!(
-        errors("local x: number | string = 1\nlocal n: number = x"),
+        errors("local x: number | string\nlocal n: number = x"),
         ["x: expected `number`, found `number | string`"]
     );
 }
@@ -255,7 +255,7 @@ fn a_union_fits_only_what_takes_every_member() {
 fn an_optional_type_takes_nil() {
     passes("local x: number? = nil\nx = 1");
     assert_eq!(
-        errors("local x: number? = 1\nlocal n: number = x"),
+        errors("local x: number?\nlocal n: number = x"),
         ["x: expected `number`, found `number?`"]
     );
 }
@@ -367,7 +367,7 @@ fn an_alias_is_visible_in_its_whole_block() {
     passes(
         "type Tree = { value: number, children: {Tree}? }\ntype A = { b: B? }\ntype B = { a: A }",
     );
-    passes("local function f(): Inner type Inner = number end");
+    passes("local function f(): Inner type Inner = number return 1 end");
 }
 
 #[test]

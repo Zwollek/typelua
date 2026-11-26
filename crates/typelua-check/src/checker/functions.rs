@@ -1,10 +1,9 @@
 //! Functions, calls and lists of values.
 
 use typelua_syntax::Span;
-use typelua_syntax::ast::{
-    Block, Expression, ExpressionKind, FunctionBody, StatementKind, TypeAnnotation,
-};
+use typelua_syntax::ast::{Expression, ExpressionKind, FunctionBody, TypeAnnotation};
 
+use super::narrow::Flow;
 use super::{Checker, UNTYPED};
 use crate::error::CheckErrorKind;
 use crate::relations::is_assignable;
@@ -35,23 +34,6 @@ fn rest_of(ty: TypeId) -> TypeList {
     }
 }
 
-fn always_returns(block: &Block) -> bool {
-    let Some(last) = block.statements.last() else {
-        return false;
-    };
-    match &last.kind {
-        StatementKind::Return { .. } => true,
-        StatementKind::Do { body } => always_returns(body),
-        StatementKind::If {
-            branches,
-            else_body: Some(else_body),
-        } => {
-            branches.iter().all(|branch| always_returns(&branch.body)) && always_returns(else_body)
-        }
-        _ => false,
-    }
-}
-
 impl Checker<'_> {
     // `own_name` is the variable of `local function f`, which the body can call.
     pub(super) fn function(
@@ -62,6 +44,12 @@ impl Checker<'_> {
         own_name: Option<Span>,
     ) -> TypeId {
         let hint = self.function_hint(expected);
+        // The body runs later.
+        let outer = self.scopes.snapshot();
+        let shared = self.shared;
+        let assigned = &self.assigned;
+        self.scopes
+            .forget_narrowings(|name| assigned.contains(&name));
         let outer_start = self.scopes.enter_function();
         self.scopes.push();
         self.declare_labels(&function.body);
@@ -113,6 +101,8 @@ impl Checker<'_> {
                 is_const: false,
                 ty: Some(UNTYPED),
                 is_inferred: false,
+                narrowed: None,
+                is_shared: false,
             });
         }
         for (parameter, &ty) in function.parameters.iter().zip(&parameters.types) {
@@ -131,20 +121,25 @@ impl Checker<'_> {
             returns: Vec::new(),
             vararg: rest,
         });
-        self.statements(&function.body);
+        let flow = self.statements(&function.body);
         let returns = match self.functions.pop() {
             Some(state) => state.returns,
             None => Vec::new(),
         };
         self.scopes.pop();
         self.scopes.leave_function(outer_start);
+        self.scopes.restore(&outer);
+        if self.shared != shared {
+            self.scopes.forget_shared();
+        }
         if is_pending {
             self.pending.pop();
         }
 
         let results = match declared {
+            Some(declared) if flow == Flow::Next => self.open_end(function, declared),
             Some(declared) => declared,
-            None => self.inferred_results(returns, &function.body),
+            None => self.inferred_results(returns, flow),
         };
         self.types.function(FunctionType {
             generics,
@@ -196,9 +191,39 @@ impl Checker<'_> {
         TypeId::ERROR
     }
 
-    fn inferred_results(&mut self, mut returns: Vec<TypeList>, body: &Block) -> TypeList {
+    fn open_end(&mut self, function: &FunctionBody, declared: TypeList) -> TypeList {
+        let needs_value = declared
+            .types
+            .iter()
+            .any(|&ty| !is_assignable(&self.types, TypeId::NIL, ty));
+        if !needs_value {
+            return declared;
+        }
+        match &function.results {
+            Some(annotation) => {
+                self.error_with_help(
+                    CheckErrorKind::MissingReturn,
+                    annotation.span,
+                    "add a `return` at the end of the function".to_string(),
+                );
+                declared
+            }
+            None => {
+                let mut types = Vec::new();
+                for ty in declared.types {
+                    types.push(self.types.optional(ty));
+                }
+                TypeList {
+                    types,
+                    rest: declared.rest,
+                }
+            }
+        }
+    }
+
+    fn inferred_results(&mut self, mut returns: Vec<TypeList>, flow: Flow) -> TypeList {
         // Reaching the end of the body returns nothing.
-        if !returns.is_empty() && !always_returns(body) {
+        if !returns.is_empty() && flow == Flow::Next {
             returns.push(TypeList::default());
         }
         let count = returns
@@ -209,7 +234,8 @@ impl Checker<'_> {
         let mut types = Vec::new();
         for index in 0..count {
             let members: Vec<TypeId> = returns.iter().map(|list| list.at(index)).collect();
-            types.push(self.types.union(&members));
+            let result = self.types.union(&members);
+            types.push(self.types.widen(result));
         }
         let rests: Vec<TypeId> = returns.iter().filter_map(|list| list.rest).collect();
         let rest = if rests.is_empty() {
@@ -251,6 +277,9 @@ impl Checker<'_> {
         span: Span,
         is_used: bool,
     ) -> TypeList {
+        if let Some(builtin) = self.builtin(callee) {
+            return self.call_builtin(builtin, arguments);
+        }
         let callee_type = self.infer(callee);
         let expanded = self.types.expand(callee_type);
         let function = match self.types.get(expanded) {

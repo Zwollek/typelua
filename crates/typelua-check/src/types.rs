@@ -20,6 +20,9 @@ impl TypeId {
     pub(crate) const STRING: TypeId = TypeId(7);
     // Fits everything.
     pub(crate) const ERROR: TypeId = TypeId(8);
+    // The two halves of `boolean`.
+    pub(crate) const TRUE: TypeId = TypeId(9);
+    pub(crate) const FALSE: TypeId = TypeId(10);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -33,6 +36,8 @@ pub(crate) enum TypeData {
     Number,
     String,
     Error,
+    True,
+    False,
     Literal(String),
     Union(Vec<TypeId>),
     Function(FunctionType),
@@ -45,6 +50,20 @@ pub(crate) enum TypeData {
         id: u32,
         name: String,
     },
+}
+
+impl TypeData {
+    // Types that say too little to rule a value out.
+    pub(crate) fn is_open(&self) -> bool {
+        matches!(
+            self,
+            TypeData::Any
+                | TypeData::Unknown
+                | TypeData::Error
+                | TypeData::Parameter { .. }
+                | TypeData::Named { .. }
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -109,6 +128,8 @@ impl TypeTable {
             TypeData::Number,
             TypeData::String,
             TypeData::Error,
+            TypeData::True,
+            TypeData::False,
         ];
         for data in simple {
             table.intern(data);
@@ -177,6 +198,12 @@ impl TypeTable {
         if flat.contains(&TypeId::STRING) {
             flat.retain(|&member| !matches!(self.get(member), TypeData::Literal(_)));
         }
+        if flat.contains(&TypeId::TRUE) && flat.contains(&TypeId::FALSE) {
+            flat.push(TypeId::BOOLEAN);
+        }
+        if flat.contains(&TypeId::BOOLEAN) {
+            flat.retain(|&member| member != TypeId::TRUE && member != TypeId::FALSE);
+        }
         flat.sort();
         flat.dedup();
         match flat.len() {
@@ -213,20 +240,56 @@ impl TypeTable {
         id
     }
 
-    pub(crate) fn without_nil(&mut self, id: TypeId) -> TypeId {
-        let id = self.expand(id);
-        match self.get(id) {
-            TypeData::Nil => TypeId::NEVER,
+    // `None` keeps a member as it is.
+    pub(crate) fn map(
+        &mut self,
+        id: TypeId,
+        change: &dyn Fn(&TypeData) -> Option<TypeId>,
+    ) -> TypeId {
+        let expanded = self.expand(id);
+        let mapped = match self.get(expanded) {
             TypeData::Union(members) => {
-                let rest: Vec<TypeId> = members
-                    .iter()
-                    .copied()
-                    .filter(|&member| member != TypeId::NIL)
-                    .collect();
-                self.union(&rest)
+                let mut mapped = Vec::new();
+                for member in members.clone() {
+                    mapped.push(self.map(member, change));
+                }
+                self.union(&mapped)
             }
-            _ => id,
-        }
+            data => change(data).unwrap_or(expanded),
+        };
+        // An alias that did not change keeps its name.
+        if mapped == expanded { id } else { mapped }
+    }
+
+    pub(crate) fn without_nil(&mut self, id: TypeId) -> TypeId {
+        self.map(id, &|data| match data {
+            TypeData::Nil => Some(TypeId::NEVER),
+            _ => None,
+        })
+    }
+
+    pub(crate) fn truthy(&mut self, id: TypeId) -> TypeId {
+        self.map(id, &|data| match data {
+            TypeData::Nil | TypeData::False => Some(TypeId::NEVER),
+            TypeData::Boolean => Some(TypeId::TRUE),
+            _ => None,
+        })
+    }
+
+    pub(crate) fn falsy(&mut self, id: TypeId) -> TypeId {
+        self.map(id, &|data| match data {
+            TypeData::Boolean => Some(TypeId::FALSE),
+            TypeData::Nil | TypeData::False => None,
+            data if data.is_open() => None,
+            _ => Some(TypeId::NEVER),
+        })
+    }
+
+    pub(crate) fn widen(&mut self, id: TypeId) -> TypeId {
+        self.map(id, &|data| match data {
+            TypeData::True | TypeData::False => Some(TypeId::BOOLEAN),
+            _ => None,
+        })
     }
 
     pub(crate) fn display(&self, id: TypeId) -> impl fmt::Display + '_ {
@@ -257,6 +320,8 @@ impl Displayed<'_> {
             TypeData::Number => f.write_str("number"),
             TypeData::String => f.write_str("string"),
             TypeData::Error => f.write_str("<error>"),
+            TypeData::True => f.write_str("true"),
+            TypeData::False => f.write_str("false"),
             TypeData::Literal(text) => write!(f, "\"{text}\""),
             TypeData::Union(members) => self.write_union(f, members),
             TypeData::Function(function) => self.write_function(f, function),

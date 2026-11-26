@@ -1,0 +1,13 @@
+local function shout(text: string?): string
+  return text .. "!"
+end
+
+local function is_text(value: unknown): boolean
+  return type(value) == "str"
+end
+
+local function double(value: unknown): number
+  return value * 2
+end
+
+print(shout, is_text, double)

@@ -1,6 +1,7 @@
 mod core;
 mod functions;
 mod names;
+mod narrowing;
 mod operators;
 
 use crate::{CheckError, CheckErrorKind, check};

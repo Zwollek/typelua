@@ -385,7 +385,7 @@ fn only_functions_can_be_called() {
 
 #[test]
 fn calling_an_optional_function_gets_help() {
-    let source = "local callback: (() -> ())? = nil\ncallback()";
+    let source = "local callback: (() -> ())?\ncallback()";
     assert_eq!(errors(source), ["callback: cannot call `(() -> ())?`"]);
     assert_eq!(
         helps(source),

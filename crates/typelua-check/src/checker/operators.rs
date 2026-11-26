@@ -3,8 +3,8 @@
 use typelua_syntax::Span;
 use typelua_syntax::ast::{BinaryOperator, Expression, ExpressionKind, UnaryOperator};
 
-use super::annotations::string_content;
-use super::{Checker, UNTYPED};
+use super::Checker;
+use super::annotations::string_value;
 use crate::error::CheckErrorKind;
 use crate::relations::{is_assignable, overlaps};
 use crate::types::{TypeData, TypeId};
@@ -122,11 +122,7 @@ impl Checker<'_> {
                 self.equality(left, right, span);
                 TypeId::BOOLEAN
             }
-            And | Or => {
-                self.infer(left);
-                self.infer(right);
-                UNTYPED
-            }
+            And | Or => self.logical(operator, left, right, None).ty,
         }
     }
 
@@ -252,6 +248,7 @@ impl Checker<'_> {
         ty: TypeId,
         help: Option<String>,
     ) -> Operand {
+        let ty = self.types.widen(ty);
         let kind = CheckErrorKind::Operator {
             operator,
             operand: self.display(ty),
@@ -281,6 +278,8 @@ impl Checker<'_> {
     }
 
     fn equality(&mut self, left: &Expression, right: &Expression, span: Span) {
+        self.check_type_name(left, right);
+        self.check_type_name(right, left);
         let (left, right) = (self.compared(left), self.compared(right));
         // Comparing with `nil` is always fine.
         let (some_left, some_right) = (self.types.without_nil(left), self.types.without_nil(right));
@@ -306,16 +305,19 @@ impl Checker<'_> {
     fn compared(&mut self, expression: &Expression) -> TypeId {
         match &expression.kind {
             ExpressionKind::Parenthesized(inner) => self.compared(inner),
-            ExpressionKind::String => {
-                let content = string_content(self.text(expression.span));
-                self.types
-                    .literal(String::from_utf8_lossy(content).into_owned())
-            }
+            ExpressionKind::String => self.types.literal(string_value(self.text(expression.span))),
             _ => self.infer(expression),
         }
     }
 
     fn comparison_error(&mut self, left: TypeId, right: TypeId, span: Span) {
+        let (wide_left, wide_right) = (self.types.widen(left), self.types.widen(right));
+        // `true` against `false` is the one case where the halves matter.
+        let (left, right) = if wide_left == wide_right {
+            (left, right)
+        } else {
+            (wide_left, wide_right)
+        };
         let kind = CheckErrorKind::Comparison {
             left: self.display(left),
             right: self.display(right),

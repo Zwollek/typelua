@@ -1,0 +1,22 @@
+local function greet(name: string?, punctuation: string?): string
+  name = name or "world"
+  return "hello, " .. name .. (punctuation or "!")
+end
+
+local function length(text: string?): integer
+  if text == nil then
+    return 0
+  end
+  return #text
+end
+
+local function half(value: number?): number
+  assert(value ~= nil, "value is required")
+  return value / 2
+end
+
+local function is_long(text: string?): boolean
+  return text ~= nil and #text > 80
+end
+
+print(greet(), length(nil), half(4), is_long("short"))

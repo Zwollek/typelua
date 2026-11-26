@@ -2,9 +2,11 @@
 
 use typelua_syntax::Span;
 use typelua_syntax::ast::{
-    AttributedName, Block, Expression, ExpressionKind, FunctionBody, Statement, StatementKind,
+    AttributedName, Block, Expression, ExpressionKind, FunctionBody, IfBranch, Statement,
+    StatementKind,
 };
 
+use super::narrow::{Flow, assigned_names, unparenthesized};
 use super::{Checker, UNTYPED};
 use crate::error::CheckErrorKind;
 use crate::relations::is_assignable;
@@ -26,11 +28,44 @@ impl Source<'_> {
     }
 }
 
+#[derive(Default)]
+struct Assigned {
+    first: Option<TypeId>,
+    narrowed: Option<TypeId>,
+}
+
+// A `break` of this loop, not of an inner one.
+fn has_break(block: &Block) -> bool {
+    block
+        .statements
+        .iter()
+        .any(|statement| match &statement.kind {
+            StatementKind::Break => true,
+            StatementKind::Do { body } => has_break(body),
+            StatementKind::If {
+                branches,
+                else_body,
+            } => {
+                branches.iter().any(|branch| has_break(&branch.body))
+                    || else_body.as_ref().is_some_and(has_break)
+            }
+            _ => false,
+        })
+}
+
 impl<'a> Checker<'a> {
-    pub(crate) fn block(&mut self, block: &Block) {
+    pub(crate) fn chunk(&mut self, block: &Block) {
+        let mut spans = Vec::new();
+        assigned_names(block, &mut spans);
+        self.assigned = spans.into_iter().map(|span| self.text(span)).collect();
+        self.block(block);
+    }
+
+    pub(super) fn block(&mut self, block: &Block) -> Flow {
         self.enter(block);
-        self.statements(block);
+        let flow = self.statements(block);
         self.scopes.pop();
+        flow
     }
 
     fn enter(&mut self, block: &Block) {
@@ -56,10 +91,18 @@ impl<'a> Checker<'a> {
         }
     }
 
-    pub(super) fn statements(&mut self, block: &Block) {
+    pub(super) fn statements(&mut self, block: &Block) -> Flow {
+        let mut flow = Flow::Next;
         for statement in &block.statements {
-            self.statement(statement);
+            if matches!(statement.kind, StatementKind::Label { .. }) {
+                // A `goto` can come here with other narrowings.
+                self.scopes.forget_narrowings(|_| true);
+                flow = Flow::Next;
+            } else if self.statement(statement) == Flow::Ends {
+                flow = Flow::Ends;
+            }
         }
+        flow
     }
 
     pub(super) fn declare(&mut self, name: Span, is_const: bool, ty: TypeId) {
@@ -68,6 +111,8 @@ impl<'a> Checker<'a> {
             is_const,
             ty: Some(ty),
             is_inferred: false,
+            narrowed: None,
+            is_shared: false,
         });
     }
 
@@ -97,17 +142,29 @@ impl<'a> Checker<'a> {
     }
 
     fn infer_source(&mut self, source: Source) -> TypeId {
-        match source {
+        let found = match source {
             Source::Value(value) => self.infer(value),
             Source::Spread(ty, _) => ty,
-        }
+        };
+        self.types.widen(found)
     }
 
-    fn source_fits(&mut self, source: Source, expected: TypeId) -> Option<TypeId> {
-        match source {
-            Source::Value(value) => self.fits(value, expected),
-            Source::Spread(ty, _) => (!is_assignable(&self.types, ty, expected)).then_some(ty),
+    fn check_source(
+        &mut self,
+        source: Source,
+        expected: TypeId,
+        help: impl FnOnce(&mut Self, TypeId) -> Option<String>,
+    ) -> Option<TypeId> {
+        let found = match source {
+            Source::Value(value) => self.infer_expecting(value, expected),
+            Source::Spread(ty, _) => ty,
+        };
+        if is_assignable(&self.types, found, expected) {
+            return self.assigned(expected, found);
         }
+        let help = help(self, found);
+        self.mismatch(source.span(), expected, found, help);
+        None
     }
 
     fn declaration(&mut self, variables: &[AttributedName], values: &[Expression]) {
@@ -119,11 +176,10 @@ impl<'a> Checker<'a> {
                 .annotation
                 .as_ref()
                 .map(|annotation| self.resolve(&annotation.value));
+            let mut narrowed = None;
             let ty = match (annotated, source) {
                 (Some(expected), Some(source)) => {
-                    if let Some(found) = self.source_fits(source, expected) {
-                        self.mismatch(source.span(), expected, found, None);
-                    }
+                    narrowed = self.check_source(source, expected, |_, _| None);
                     Some(expected)
                 }
                 (Some(expected), None) => Some(expected),
@@ -136,15 +192,17 @@ impl<'a> Checker<'a> {
                 (None, None) if variable.attribute.is_some() => Some(TypeId::NIL),
                 (None, None) => None,
             };
-            types.push(ty);
+            types.push((ty, narrowed));
         }
 
-        for (variable, ty) in variables.iter().zip(types) {
+        for (variable, (ty, narrowed)) in variables.iter().zip(types) {
             self.scopes.declare(Variable {
                 name: self.text(variable.name.span),
                 is_const: variable.attribute.is_some(),
                 ty,
                 is_inferred: variable.annotation.is_none(),
+                narrowed,
+                is_shared: false,
             });
         }
     }
@@ -152,7 +210,7 @@ impl<'a> Checker<'a> {
     fn assignment(&mut self, targets: &[Expression], values: &[Expression]) {
         // Every value is read before any target changes.
         let sources = self.sources(values, targets.len());
-        let mut first_types = Vec::new();
+        let mut changes = Vec::new();
         for (target, source) in targets.iter().zip(sources) {
             if target.kind != ExpressionKind::Name {
                 self.infer(target);
@@ -161,22 +219,31 @@ impl<'a> Checker<'a> {
                 }
                 continue;
             }
-            if let Some(found) = self.assign(target.span, source) {
-                first_types.push((target.span, found));
-            }
+            changes.push((target.span, self.assign(target.span, source)));
         }
 
-        for (target, found) in first_types {
+        for (target, assigned) in changes {
             if let Some(variable) = self.scopes.variable(self.text(target)) {
-                variable.ty = Some(found);
+                variable.narrowed = assigned.narrowed.filter(|_| !variable.is_shared);
+                if assigned.first.is_some() {
+                    variable.ty = assigned.first;
+                }
             }
         }
     }
 
     fn target(&mut self, target: Span) -> (Option<TypeId>, bool) {
         let name = self.text(target);
+        let is_outer = self.scopes.is_outer(name);
         let (is_const, ty, is_inferred) = match self.scopes.variable(name) {
-            Some(variable) => (variable.is_const, variable.ty, variable.is_inferred),
+            Some(variable) => {
+                // Assigned by an inner function, which can run at any time.
+                if is_outer && !variable.is_shared {
+                    variable.is_shared = true;
+                    self.shared += 1;
+                }
+                (variable.is_const, variable.ty, variable.is_inferred)
+            }
             None => (self.assignable_global(target), Some(TypeId::ANY), false),
         };
         if is_const {
@@ -188,25 +255,34 @@ impl<'a> Checker<'a> {
         (ty, is_inferred)
     }
 
-    fn assign(&mut self, target: Span, source: Option<Source>) -> Option<TypeId> {
+    fn assign(&mut self, target: Span, source: Option<Source>) -> Assigned {
         let (ty, is_inferred) = self.target(target);
-        let source = source?;
+        let Some(source) = source else {
+            return Assigned::default();
+        };
         let Some(expected) = ty else {
             let found = self.infer_source(source);
-            return (found != TypeId::NIL).then_some(found);
+            return Assigned {
+                first: (found != TypeId::NIL).then_some(found),
+                narrowed: None,
+            };
         };
-        if let Some(found) = self.source_fits(source, expected) {
-            let help = is_inferred.then(|| {
-                let both = self.types.union(&[expected, found]);
-                let name = self.name(target);
-                format!(
-                    "declare `{name}` with a type that accepts both: `{name}: {}`",
-                    self.display(both)
-                )
-            });
-            self.mismatch(source.span(), expected, found, help);
+        let narrowed = self.check_source(source, expected, |checker, found| {
+            if !is_inferred {
+                return None;
+            }
+            let found = checker.types.widen(found);
+            let both = checker.types.union(&[expected, found]);
+            let name = checker.name(target);
+            Some(format!(
+                "declare `{name}` with a type that accepts both: `{name}: {}`",
+                checker.display(both)
+            ))
+        });
+        Assigned {
+            first: None,
+            narrowed,
         }
-        None
     }
 
     fn assignable_global(&mut self, target: Span) -> bool {
@@ -222,16 +298,18 @@ impl<'a> Checker<'a> {
     fn function_assignment(&mut self, name: Span, body: &FunctionBody) {
         let (ty, _) = self.target(name);
         let found = self.function(body, false, ty, None);
+        let mut narrowed = None;
         match ty {
-            Some(expected) => {
-                if !is_assignable(&self.types, found, expected) {
-                    self.mismatch(name, expected, found, None);
-                }
+            Some(expected) if is_assignable(&self.types, found, expected) => {
+                narrowed = self.assigned(expected, found);
             }
-            None => {
-                if let Some(variable) = self.scopes.variable(self.text(name)) {
-                    variable.ty = Some(found);
-                }
+            Some(expected) => self.mismatch(name, expected, found, None),
+            None => {}
+        }
+        if let Some(variable) = self.scopes.variable(self.text(name)) {
+            variable.narrowed = narrowed.filter(|_| !variable.is_shared);
+            if ty.is_none() {
+                variable.ty = Some(found);
             }
         }
     }
@@ -260,7 +338,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn statement(&mut self, statement: &Statement) {
+    fn statement(&mut self, statement: &Statement) -> Flow {
         match &statement.kind {
             StatementKind::Local { variables, values }
             | StatementKind::Global { variables, values } => self.declaration(variables, values),
@@ -276,37 +354,41 @@ impl<'a> Checker<'a> {
                 }
             }
             StatementKind::Assign { targets, values } => self.assignment(targets, values),
-            StatementKind::Call(call) => match &call.kind {
-                ExpressionKind::Call { callee, arguments } => {
-                    self.call(callee, arguments, call.span, false);
-                }
-                _ => {
+            StatementKind::Call(call) => {
+                let ExpressionKind::Call { callee, arguments } = &call.kind else {
                     self.infer(call);
+                    return Flow::Next;
+                };
+                let results = self.call(callee, arguments, call.span, false);
+                // `error(...)` does not come back.
+                if results.types.first() == Some(&TypeId::NEVER) {
+                    return Flow::Ends;
                 }
-            },
-            StatementKind::Do { body } => self.block(body),
+            }
+            StatementKind::Do { body } => return self.block(body),
             StatementKind::While { condition, body } => {
-                self.infer(condition);
+                let before = self.enter_loop(body);
+                let always = unparenthesized(condition).kind == ExpressionKind::True;
+                let condition = self.condition(condition, None);
+                self.apply(&condition.when_true);
                 self.block(body);
+                self.scopes.restore(&before);
+                if always && !has_break(body) {
+                    return Flow::Ends;
+                }
             }
             StatementKind::Repeat { body, condition } => {
+                let before = self.enter_loop(body);
                 self.enter(body);
                 self.statements(body);
                 self.infer(condition);
                 self.scopes.pop();
+                self.scopes.restore(&before);
             }
             StatementKind::If {
                 branches,
                 else_body,
-            } => {
-                for branch in branches {
-                    self.infer(&branch.condition);
-                    self.block(&branch.body);
-                }
-                if let Some(body) = else_body {
-                    self.block(body);
-                }
-            }
+            } => return self.branches(branches, else_body.as_ref()),
             StatementKind::NumericFor {
                 variable,
                 start,
@@ -315,10 +397,12 @@ impl<'a> Checker<'a> {
                 body,
             } => {
                 let counter = self.loop_counter(start, limit, step.as_ref());
+                let before = self.enter_loop(body);
                 self.enter(body);
                 self.declare(variable.span, true, counter);
                 self.statements(body);
                 self.scopes.pop();
+                self.scopes.restore(&before);
             }
             StatementKind::GenericFor {
                 variables,
@@ -328,6 +412,7 @@ impl<'a> Checker<'a> {
                 for value in values {
                     self.infer(value);
                 }
+                let before = self.enter_loop(body);
                 self.enter(body);
                 // Only the first one is read-only.
                 for (index, variable) in variables.iter().enumerate() {
@@ -335,6 +420,7 @@ impl<'a> Checker<'a> {
                 }
                 self.statements(body);
                 self.scopes.pop();
+                self.scopes.restore(&before);
             }
             StatementKind::Function { name, body } => {
                 let variable = name.path[0].span;
@@ -353,12 +439,55 @@ impl<'a> Checker<'a> {
                         label.span,
                     );
                 }
+                return Flow::Ends;
             }
-            StatementKind::Return { values } => self.returns(values, statement.span),
-            StatementKind::Break
-            | StatementKind::Label { .. }
+            StatementKind::Return { values } => {
+                self.returns(values, statement.span);
+                return Flow::Ends;
+            }
+            StatementKind::Break => return Flow::Ends,
+            StatementKind::Label { .. }
             | StatementKind::TypeAlias { .. }
             | StatementKind::Error => {}
         }
+        Flow::Next
+    }
+
+    // The body can run again, or not at all.
+    fn enter_loop(&mut self, body: &Block) -> Vec<Option<TypeId>> {
+        self.forget_assigned(body);
+        self.scopes.snapshot()
+    }
+
+    fn branches(&mut self, branches: &[IfBranch], else_body: Option<&Block>) -> Flow {
+        // One state for each branch that goes on.
+        let mut exits = Vec::new();
+        for branch in branches {
+            let condition = self.condition(&branch.condition, None);
+            let entry = self.scopes.snapshot();
+            self.apply(&condition.when_true);
+            if self.block(&branch.body) == Flow::Next {
+                exits.push(self.scopes.snapshot());
+            }
+            self.scopes.restore(&entry);
+            self.apply(&condition.when_false);
+        }
+        let last = match else_body {
+            Some(body) => self.block(body),
+            None => Flow::Next,
+        };
+        if last == Flow::Next {
+            exits.push(self.scopes.snapshot());
+        }
+
+        let mut exits = exits.into_iter();
+        let Some(mut merged) = exits.next() else {
+            return Flow::Ends;
+        };
+        for exit in exits {
+            merged = self.merge(merged, &exit);
+        }
+        self.scopes.restore(&merged);
+        Flow::Next
     }
 }

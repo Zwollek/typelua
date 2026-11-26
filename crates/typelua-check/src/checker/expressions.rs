@@ -1,9 +1,9 @@
 //! Types of expressions.
 
 use typelua_syntax::Span;
-use typelua_syntax::ast::{Expression, ExpressionKind, TableFieldKind};
+use typelua_syntax::ast::{BinaryOperator, Expression, ExpressionKind, TableFieldKind};
 
-use super::annotations::string_content;
+use super::annotations::string_value;
 use super::{Checker, UNTYPED};
 use crate::error::CheckErrorKind;
 use crate::relations::is_assignable;
@@ -29,7 +29,8 @@ impl Checker<'_> {
     pub(super) fn infer(&mut self, expression: &Expression) -> TypeId {
         match &expression.kind {
             ExpressionKind::Nil => TypeId::NIL,
-            ExpressionKind::True | ExpressionKind::False => TypeId::BOOLEAN,
+            ExpressionKind::True => TypeId::TRUE,
+            ExpressionKind::False => TypeId::FALSE,
             ExpressionKind::Number => {
                 if is_float(self.text(expression.span)) {
                     TypeId::NUMBER
@@ -104,7 +105,7 @@ impl Checker<'_> {
             self.error(CheckErrorKind::UndefinedVariable(self.name(name)), name);
             return TypeId::ERROR;
         };
-        if let Some(ty) = variable.ty {
+        if let Some(ty) = variable.current() {
             return ty;
         }
         // One error is enough for a variable.
@@ -125,20 +126,26 @@ impl Checker<'_> {
     }
 
     pub(super) fn fits(&mut self, expression: &Expression, expected: TypeId) -> Option<TypeId> {
-        let found = match &expression.kind {
-            ExpressionKind::Parenthesized(inner) => return self.fits(inner, expected),
-            ExpressionKind::String if self.expects_literal(expected) => {
-                let content = string_content(self.text(expression.span));
-                self.types
-                    .literal(String::from_utf8_lossy(content).into_owned())
-            }
-            ExpressionKind::Function(body) => self.function(body, false, Some(expected), None),
-            _ => self.infer(expression),
-        };
+        let found = self.infer_expecting(expression, expected);
         if is_assignable(&self.types, found, expected) {
             None
         } else {
             Some(found)
+        }
+    }
+
+    pub(super) fn infer_expecting(&mut self, expression: &Expression, expected: TypeId) -> TypeId {
+        match &expression.kind {
+            ExpressionKind::Parenthesized(inner) => self.infer_expecting(inner, expected),
+            ExpressionKind::String if self.expects_literal(expected) => {
+                self.types.literal(string_value(self.text(expression.span)))
+            }
+            ExpressionKind::Function(body) => self.function(body, false, Some(expected), None),
+            ExpressionKind::Binary {
+                operator: BinaryOperator::And | BinaryOperator::Or,
+                ..
+            } => self.condition(expression, Some(expected)).ty,
+            _ => self.infer(expression),
         }
     }
 
@@ -158,6 +165,8 @@ impl Checker<'_> {
         found: TypeId,
         help: Option<String>,
     ) {
+        // Messages say `boolean`, not `true`.
+        let found = self.types.widen(found);
         let kind = CheckErrorKind::Mismatch {
             expected: self.display(expected),
             found: self.display(found),

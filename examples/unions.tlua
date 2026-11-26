@@ -1,0 +1,33 @@
+type Level = "debug" | "info" | "error"
+
+local function describe(value: number | string | boolean | nil): string
+  if type(value) == "number" then
+    return "number " .. value
+  elseif type(value) == "string" then
+    return "string of " .. #value
+  elseif value == nil then
+    return "nothing"
+  end
+  return value and "yes" or "no"
+end
+
+local function to_number(value: unknown): number
+  if type(value) == "number" then
+    return value
+  end
+  if type(value) == "string" then
+    return #value
+  end
+  error("expected a number or a string")
+end
+
+local function prefix(level: Level): string
+  if level == "error" then
+    return "[!]"
+  elseif level == "debug" then
+    return "[.]"
+  end
+  return "[i]"
+end
+
+print(describe(to_number("abc")), prefix("info"))

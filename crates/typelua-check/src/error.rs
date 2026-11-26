@@ -40,6 +40,12 @@ pub enum CheckErrorKind {
     /// A function without a result type uses the result of calling itself.
     RecursiveFunction,
 
+    /// A function with a result type can reach its end without `return`.
+    MissingReturn,
+
+    /// The result of `type` is compared with a string it never returns.
+    TypeName(String),
+
     /// A parameter has no type.
     ParameterNeedsType,
 
@@ -90,6 +96,8 @@ impl fmt::Display for CheckErrorKind {
             Self::NotCallable(callee) => write!(f, "cannot call `{callee}`"),
             Self::Count { expected, found } => write!(f, "expected {expected}, found {found}"),
             Self::RecursiveFunction => f.write_str("recursive function needs a result type"),
+            Self::MissingReturn => f.write_str("function can end without returning a value"),
+            Self::TypeName(name) => write!(f, "`type` never returns `\"{name}\"`"),
             Self::ParameterNeedsType => f.write_str("parameter needs a type"),
             Self::UnknownVariableType(name) => write!(f, "type of `{name}` is not known yet"),
             Self::UnknownType(name) => write!(f, "unknown type `{name}`"),

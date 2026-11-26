@@ -7,6 +7,14 @@ pub(crate) struct Variable<'a> {
     pub(crate) is_const: bool,
     pub(crate) ty: Option<TypeId>,
     pub(crate) is_inferred: bool,
+    pub(crate) narrowed: Option<TypeId>,
+    pub(crate) is_shared: bool,
+}
+
+impl Variable<'_> {
+    pub(crate) fn current(&self) -> Option<TypeId> {
+        self.narrowed.or(self.ty)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -61,6 +69,48 @@ impl<'a> Scopes<'a> {
             .rev()
             .flat_map(|scope| scope.variables.iter_mut().rev())
             .find(|variable| variable.name == name)
+    }
+
+    fn variables_mut(&mut self) -> impl Iterator<Item = &mut Variable<'a>> {
+        self.scopes
+            .iter_mut()
+            .flat_map(|scope| scope.variables.iter_mut())
+    }
+
+    pub(crate) fn snapshot(&mut self) -> Vec<Option<TypeId>> {
+        self.variables_mut()
+            .map(|variable| variable.narrowed)
+            .collect()
+    }
+
+    pub(crate) fn restore(&mut self, snapshot: &[Option<TypeId>]) {
+        for (variable, &narrowed) in self.variables_mut().zip(snapshot) {
+            variable.narrowed = narrowed;
+        }
+    }
+
+    pub(crate) fn forget_narrowings(&mut self, applies: impl Fn(&[u8]) -> bool) {
+        for variable in self.variables_mut() {
+            if applies(variable.name) {
+                variable.narrowed = None;
+            }
+        }
+    }
+
+    pub(crate) fn forget_shared(&mut self) {
+        for variable in self.variables_mut() {
+            if variable.is_shared {
+                variable.narrowed = None;
+            }
+        }
+    }
+
+    pub(crate) fn is_outer(&self, name: &[u8]) -> bool {
+        let scope = self
+            .scopes
+            .iter()
+            .rposition(|scope| scope.variables.iter().any(|variable| variable.name == name));
+        scope.is_some_and(|scope| scope < self.function_start)
     }
 
     pub(crate) fn set_global_star(&mut self, is_const: bool) {
