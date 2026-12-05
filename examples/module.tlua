@@ -1,0 +1,13 @@
+type Geometry = { unit: string }
+
+local Geometry: Geometry = { unit = "cm" }
+
+function Geometry.area(width: number, height: number): number
+  return width * height
+end
+
+function Geometry.describe(width: number, height: number): string
+  return Geometry.area(width, height) .. " " .. Geometry.unit .. "2"
+end
+
+print(Geometry.describe(2, 3))

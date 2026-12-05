@@ -11,7 +11,7 @@ local function repeat_char(char: string, count: integer)
 end
 
 global function sum(...numbers: number)
-  local total = 0
+  local total: number = 0
   for i = 1, numbers.n do
     total = total + numbers[i]
   end

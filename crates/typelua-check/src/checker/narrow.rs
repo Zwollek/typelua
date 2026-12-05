@@ -1,4 +1,4 @@
-//! Narrowing of variable types by conditions and assignments.
+//! Narrowing of variable and field types by conditions and assignments.
 
 use typelua_syntax::Span;
 use typelua_syntax::ast::{
@@ -10,6 +10,7 @@ use super::Checker;
 use super::annotations::string_value;
 use super::builtins::Builtin;
 use crate::relations::is_assignable;
+use crate::scope::Known;
 use crate::types::{FunctionType, TableType, TypeData, TypeId, TypeList};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -18,8 +19,14 @@ pub(super) enum Flow {
     Ends,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Path<'a> {
+    pub(super) root: &'a [u8],
+    pub(super) fields: Vec<&'a [u8]>,
+}
+
 // A later entry wins.
-pub(super) type Narrowing<'a> = Vec<(&'a [u8], TypeId)>;
+pub(super) type Narrowing<'a> = Vec<(Path<'a>, TypeId)>;
 
 pub(super) struct Condition<'a> {
     pub(super) ty: TypeId,
@@ -37,11 +44,6 @@ impl Condition<'_> {
     }
 }
 
-enum Subject<'a> {
-    Variable(&'a [u8]),
-    TypeOf(&'a [u8]),
-}
-
 enum Tested {
     Nil,
     True,
@@ -49,11 +51,20 @@ enum Tested {
     String(String),
 }
 
-fn last(narrowing: &Narrowing, name: &[u8]) -> Option<TypeId> {
+enum Test {
+    Truthy,
+    Falsy,
+    Equal(Tested),
+    Different(Tested),
+    Kind(String),
+    NotKind(String),
+}
+
+fn last(narrowing: &Narrowing, path: &Path) -> Option<TypeId> {
     narrowing
         .iter()
         .rev()
-        .find(|(narrowed, _)| *narrowed == name)
+        .find(|(narrowed, _)| narrowed == path)
         .map(|&(_, ty)| ty)
 }
 
@@ -76,19 +87,36 @@ fn kind_of(data: &TypeData) -> Option<&'static str> {
     }
 }
 
+#[derive(Default)]
+pub(super) struct Assignments {
+    pub(super) variables: Vec<Span>,
+    pub(super) roots: Vec<Span>,
+}
+
+fn root(target: &Expression) -> Option<Span> {
+    match &target.kind {
+        ExpressionKind::Name => Some(target.span),
+        ExpressionKind::Field { object, .. } | ExpressionKind::Index { object, .. } => root(object),
+        ExpressionKind::Parenthesized(inner) => root(inner),
+        _ => None,
+    }
+}
+
 // Also inside the functions the block creates.
-pub(super) fn assigned_names(block: &Block, names: &mut Vec<Span>) {
+pub(super) fn assigned_names(block: &Block, names: &mut Assignments) {
     for statement in &block.statements {
         assigned_in_statement(statement, names);
     }
 }
 
-fn assigned_in_statement(statement: &Statement, names: &mut Vec<Span>) {
+fn assigned_in_statement(statement: &Statement, names: &mut Assignments) {
     match &statement.kind {
         StatementKind::Assign { targets, values } => {
             for target in targets {
                 if target.kind == ExpressionKind::Name {
-                    names.push(target.span);
+                    names.variables.push(target.span);
+                } else if let Some(root) = root(target) {
+                    names.roots.push(root);
                 }
             }
             assigned_in_all(targets, names);
@@ -96,7 +124,9 @@ fn assigned_in_statement(statement: &Statement, names: &mut Vec<Span>) {
         }
         StatementKind::Function { name, body } => {
             if name.path.len() == 1 && name.method.is_none() {
-                names.push(name.path[0].span);
+                names.variables.push(name.path[0].span);
+            } else {
+                names.roots.push(name.path[0].span);
             }
             assigned_names(&body.body, names);
         }
@@ -152,14 +182,14 @@ fn assigned_in_statement(statement: &Statement, names: &mut Vec<Span>) {
     }
 }
 
-fn assigned_in_all(expressions: &[Expression], names: &mut Vec<Span>) {
+fn assigned_in_all(expressions: &[Expression], names: &mut Assignments) {
     for expression in expressions {
         assigned_in_expression(expression, names);
     }
 }
 
 // An expression assigns only inside a function it creates.
-fn assigned_in_expression(expression: &Expression, names: &mut Vec<Span>) {
+fn assigned_in_expression(expression: &Expression, names: &mut Assignments) {
     match &expression.kind {
         ExpressionKind::Function(body) => assigned_names(&body.body, names),
         ExpressionKind::Parenthesized(inner)
@@ -216,13 +246,11 @@ impl<'a> Checker<'a> {
     ) -> Condition<'a> {
         match &expression.kind {
             ExpressionKind::Parenthesized(inner) => self.condition(inner, expected),
-            ExpressionKind::Name => {
-                let ty = self.read(expression.span);
-                let name = self.text(expression.span);
-                let mut condition = Condition::plain(ty);
-                if self.is_narrowable(name) {
-                    condition.when_true.push((name, self.types.truthy(ty)));
-                    condition.when_false.push((name, self.types.falsy(ty)));
+            ExpressionKind::Name | ExpressionKind::Field { .. } => {
+                let mut condition = Condition::plain(self.infer(expression));
+                if let Some(path) = self.path(expression) {
+                    self.narrow_path(&path, &Test::Truthy, &mut condition.when_true);
+                    self.narrow_path(&path, &Test::Falsy, &mut condition.when_false);
                 }
                 condition
             }
@@ -325,46 +353,146 @@ impl<'a> Checker<'a> {
 
     fn either(&mut self, left: &Narrowing<'a>, right: &Narrowing<'a>) -> Narrowing<'a> {
         let mut merged: Narrowing = Vec::new();
-        for &(name, _) in left {
-            if last(&merged, name).is_some() {
+        for (path, _) in left {
+            if last(&merged, path).is_some() {
                 continue;
             }
-            if let (Some(one), Some(other)) = (last(left, name), last(right, name)) {
-                merged.push((name, self.types.union(&[one, other])));
+            if let (Some(one), Some(other)) = (last(left, path), last(right, path)) {
+                merged.push((path.clone(), self.types.union(&[one, other])));
             }
         }
         merged
     }
 
     pub(super) fn apply(&mut self, narrowing: &Narrowing<'a>) {
-        for &(name, ty) in narrowing {
-            if let Some(variable) = self.scopes.variable(name) {
-                variable.narrowed = Some(ty);
-            }
+        for (path, ty) in narrowing {
+            self.set_known(path, Some(*ty));
         }
     }
 
-    fn is_narrowable(&mut self, name: &[u8]) -> bool {
-        self.scopes
-            .variable(name)
-            .is_some_and(|variable| variable.ty.is_some())
+    // The fields below the path are forgotten.
+    pub(super) fn set_known(&mut self, path: &Path<'a>, ty: Option<TypeId>) {
+        let Some(variable) = self.scopes.variable(path.root) else {
+            return;
+        };
+        if path.fields.is_empty() {
+            variable.known.narrowed = ty;
+            return;
+        }
+        let paths = &mut variable.known.paths;
+        if ty.is_some() {
+            paths.retain(|(fields, _)| *fields != path.fields);
+        } else {
+            paths.retain(|(fields, _)| !fields.starts_with(&path.fields));
+        }
+        if let Some(ty) = ty {
+            paths.push((path.fields.clone(), ty));
+        }
     }
 
-    fn subject(&mut self, expression: &Expression) -> Option<Subject<'a>> {
-        let expression = unparenthesized(expression);
+    pub(super) fn path(&self, expression: &Expression) -> Option<Path<'a>> {
         match &expression.kind {
-            ExpressionKind::Name => Some(Subject::Variable(self.text(expression.span))),
-            ExpressionKind::Call { callee, arguments } => {
-                let [argument] = arguments.as_slice() else {
-                    return None;
-                };
-                let argument = unparenthesized(argument);
-                let is_type_of = argument.kind == ExpressionKind::Name
-                    && self.builtin(callee) == Some(Builtin::Type);
-                is_type_of.then(|| Subject::TypeOf(self.text(argument.span)))
+            ExpressionKind::Parenthesized(inner) => self.path(inner),
+            ExpressionKind::Name => Some(Path {
+                root: self.text(expression.span),
+                fields: Vec::new(),
+            }),
+            ExpressionKind::Field { object, name } => {
+                let mut path = self.path(object)?;
+                path.fields.push(self.text(name.span));
+                Some(path)
             }
             _ => None,
         }
+    }
+
+    pub(super) fn known(&mut self, path: &Path<'a>) -> Option<TypeId> {
+        let variable = self.scopes.variable(path.root)?;
+        let paths = &variable.known.paths;
+        let known = paths.iter().find(|(fields, _)| *fields == path.fields);
+        known.map(|&(_, ty)| ty)
+    }
+
+    fn path_type(&mut self, path: &Path<'a>) -> Option<TypeId> {
+        let mut ty = self.scopes.variable(path.root)?.current()?;
+        for count in 1..=path.fields.len() {
+            let prefix = Path {
+                root: path.root,
+                fields: path.fields[..count].to_vec(),
+            };
+            ty = match self.known(&prefix) {
+                Some(known) => known,
+                None => {
+                    let field = String::from_utf8_lossy(path.fields[count - 1]);
+                    self.field_type(ty, &field)?
+                }
+            };
+        }
+        Some(ty)
+    }
+
+    fn narrow_path(&mut self, path: &Path<'a>, test: &Test, narrowing: &mut Narrowing<'a>) {
+        let Some(current) = self.path_type(path) else {
+            return;
+        };
+        // Keeps the members of a union that can pass the test.
+        if let Some((field, parent)) = path.fields.split_last() {
+            let parent = Path {
+                root: path.root,
+                fields: parent.to_vec(),
+            };
+            if let Some(kept) = self.members_passing(&parent, field, test) {
+                narrowing.push((parent, kept));
+            }
+        }
+        narrowing.push((path.clone(), self.narrow(current, test)));
+    }
+
+    fn members_passing(&mut self, path: &Path<'a>, field: &[u8], test: &Test) -> Option<TypeId> {
+        let ty = self.path_type(path)?;
+        let TypeData::Union(members) = self.types.get(self.types.expand(ty)) else {
+            return None;
+        };
+        let members = members.clone();
+        let field = String::from_utf8_lossy(field);
+        let mut kept = Vec::new();
+        for &member in &members {
+            let passes = match self.field_type(member, &field) {
+                Some(ty) => self.narrow(ty, test) != TypeId::NEVER,
+                None => false,
+            };
+            if passes {
+                kept.push(member);
+            }
+        }
+        (kept.len() < members.len()).then(|| self.types.union(&kept))
+    }
+
+    fn narrow(&mut self, ty: TypeId, test: &Test) -> TypeId {
+        match test {
+            Test::Truthy => self.types.truthy(ty),
+            Test::Falsy => self.types.falsy(ty),
+            Test::Equal(tested) => self.equal_to(ty, tested),
+            Test::Different(tested) => self.different_from(ty, tested),
+            Test::Kind(kind) => self.of_kind(ty, kind),
+            Test::NotKind(kind) => self.types.map(ty, &|data| {
+                (kind_of(data) == Some(kind.as_str())).then_some(TypeId::NEVER)
+            }),
+        }
+    }
+
+    fn subject(&mut self, expression: &Expression) -> Option<(Path<'a>, bool)> {
+        let expression = unparenthesized(expression);
+        if let ExpressionKind::Call { callee, arguments } = &expression.kind {
+            let [argument] = arguments.as_slice() else {
+                return None;
+            };
+            if self.builtin(callee) != Some(Builtin::Type) {
+                return None;
+            }
+            return Some((self.path(argument)?, true));
+        }
+        Some((self.path(expression)?, false))
     }
 
     fn tested(&self, expression: &Expression) -> Option<Tested> {
@@ -385,7 +513,7 @@ impl<'a> Checker<'a> {
         left: &Expression,
         right: &Expression,
     ) -> (Narrowing<'a>, Narrowing<'a>) {
-        let nothing = (Vec::new(), Vec::new());
+        let (mut equal, mut different) = (Vec::new(), Vec::new());
         let sides = match (self.subject(left), self.tested(right)) {
             (Some(subject), Some(tested)) => Some((subject, tested)),
             _ => match (self.subject(right), self.tested(left)) {
@@ -393,33 +521,26 @@ impl<'a> Checker<'a> {
                 _ => None,
             },
         };
-        let Some((subject, tested)) = sides else {
-            return nothing;
+        let tests = match sides {
+            Some(((path, false), tested)) => {
+                let same = match &tested {
+                    Tested::Nil => Tested::Nil,
+                    Tested::True => Tested::True,
+                    Tested::False => Tested::False,
+                    Tested::String(text) => Tested::String(text.clone()),
+                };
+                Some((path, Test::Equal(tested), Test::Different(same)))
+            }
+            Some(((path, true), Tested::String(kind))) => {
+                Some((path, Test::Kind(kind.clone()), Test::NotKind(kind)))
+            }
+            _ => None,
         };
-        let name = match subject {
-            Subject::Variable(name) | Subject::TypeOf(name) => name,
-        };
-        let current = self
-            .scopes
-            .variable(name)
-            .and_then(|variable| variable.current());
-        let Some(current) = current else {
-            return nothing;
-        };
-        let (equal, different) = match (&subject, &tested) {
-            (Subject::Variable(_), tested) => (
-                self.equal_to(current, tested),
-                self.different_from(current, tested),
-            ),
-            (Subject::TypeOf(_), Tested::String(kind)) => (
-                self.of_kind(current, kind),
-                self.types.map(current, &|data| {
-                    (kind_of(data) == Some(kind.as_str())).then_some(TypeId::NEVER)
-                }),
-            ),
-            (Subject::TypeOf(_), _) => return nothing,
-        };
-        (vec![(name, equal)], vec![(name, different)])
+        if let Some((path, when_equal, when_different)) = tests {
+            self.narrow_path(&path, &when_equal, &mut equal);
+            self.narrow_path(&path, &when_different, &mut different);
+        }
+        (equal, different)
     }
 
     fn equal_to(&mut self, current: TypeId, tested: &Tested) -> TypeId {
@@ -510,26 +631,37 @@ impl<'a> Checker<'a> {
         Some(self.types.union(&kept))
     }
 
-    pub(super) fn merge(
-        &mut self,
-        left: Vec<Option<TypeId>>,
-        right: &[Option<TypeId>],
-    ) -> Vec<Option<TypeId>> {
+    pub(super) fn merge(&mut self, left: Vec<Known<'a>>, right: &[Known<'a>]) -> Vec<Known<'a>> {
         let mut merged = Vec::new();
         for (one, other) in left.into_iter().zip(right) {
-            merged.push(match (one, *other) {
+            let narrowed = match (one.narrowed, other.narrowed) {
                 (Some(one), Some(other)) => Some(self.types.union(&[one, other])),
                 _ => None,
-            });
+            };
+            let mut paths = Vec::new();
+            for (fields, ty) in one.paths {
+                let same = other.paths.iter().find(|(others, _)| *others == fields);
+                if let Some(&(_, other)) = same {
+                    paths.push((fields, self.types.union(&[ty, other])));
+                }
+            }
+            merged.push(Known { narrowed, paths });
         }
         merged
     }
 
+    pub(super) fn names(&self, spans: Vec<Span>) -> Vec<&'a [u8]> {
+        spans.into_iter().map(|span| self.text(span)).collect()
+    }
+
     // A loop body can run again after it changed these variables.
     pub(super) fn forget_assigned(&mut self, body: &Block) {
-        let mut spans = Vec::new();
-        assigned_names(body, &mut spans);
-        let names: Vec<&[u8]> = spans.into_iter().map(|span| self.text(span)).collect();
-        self.scopes.forget_narrowings(|name| names.contains(&name));
+        let mut assignments = Assignments::default();
+        assigned_names(body, &mut assignments);
+        let variables = self.names(assignments.variables);
+        let roots = self.names(assignments.roots);
+        self.scopes
+            .forget_narrowings(|name| variables.contains(&name));
+        self.scopes.forget_paths(|name| roots.contains(&name));
     }
 }

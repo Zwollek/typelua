@@ -6,11 +6,12 @@ use typelua_syntax::ast::{
     StatementKind,
 };
 
-use super::narrow::{Flow, assigned_names, unparenthesized};
+use super::functions::Own;
+use super::narrow::{Assignments, Flow, Path, assigned_names, unparenthesized};
 use super::{Checker, UNTYPED};
 use crate::error::CheckErrorKind;
 use crate::relations::is_assignable;
-use crate::scope::Variable;
+use crate::scope::{Known, Variable};
 use crate::types::TypeId;
 
 #[derive(Clone, Copy)]
@@ -26,12 +27,30 @@ impl Source<'_> {
             Source::Spread(_, span) => span,
         }
     }
+
+    fn is_nil(self) -> bool {
+        matches!(self, Source::Value(value) if unparenthesized(value).kind == ExpressionKind::Nil)
+    }
+
+    fn is_empty_table(self) -> bool {
+        match self {
+            Source::Value(value) => {
+                matches!(&value.kind, ExpressionKind::Table { fields } if fields.is_empty())
+            }
+            Source::Spread(..) => false,
+        }
+    }
 }
 
 #[derive(Default)]
 struct Assigned {
     first: Option<TypeId>,
     narrowed: Option<TypeId>,
+}
+
+enum Change<'a> {
+    Variable(Span, Assigned),
+    Field(Path<'a>, Option<TypeId>),
 }
 
 // A `break` of this loop, not of an inner one.
@@ -55,16 +74,17 @@ fn has_break(block: &Block) -> bool {
 
 impl<'a> Checker<'a> {
     pub(crate) fn chunk(&mut self, block: &Block) {
-        let mut spans = Vec::new();
-        assigned_names(block, &mut spans);
-        self.assigned = spans.into_iter().map(|span| self.text(span)).collect();
+        let mut assignments = Assignments::default();
+        assigned_names(block, &mut assignments);
+        self.assigned = self.names(assignments.variables);
+        self.assigned_roots = self.names(assignments.roots);
         self.block(block);
     }
 
     pub(super) fn block(&mut self, block: &Block) -> Flow {
         self.enter(block);
         let flow = self.statements(block);
-        self.scopes.pop();
+        self.leave();
         flow
     }
 
@@ -107,12 +127,8 @@ impl<'a> Checker<'a> {
 
     pub(super) fn declare(&mut self, name: Span, is_const: bool, ty: TypeId) {
         self.scopes.declare(Variable {
-            name: self.text(name),
             is_const,
-            ty: Some(ty),
-            is_inferred: false,
-            narrowed: None,
-            is_shared: false,
+            ..Variable::new(self.text(name), name, Some(ty))
         });
     }
 
@@ -170,41 +186,51 @@ impl<'a> Checker<'a> {
     fn declaration(&mut self, variables: &[AttributedName], values: &[Expression]) {
         // Values first: in `local x = x` the right `x` is the outer one.
         let sources = self.sources(values, variables.len());
-        let mut types = Vec::new();
-        for (variable, source) in variables.iter().zip(sources) {
-            let annotated = variable
+        let mut declared = Vec::new();
+        for (name, source) in variables.iter().zip(sources) {
+            let annotated = name
                 .annotation
                 .as_ref()
                 .map(|annotation| self.resolve(&annotation.value));
-            let mut narrowed = None;
-            let ty = match (annotated, source) {
+            let mut variable = Variable::new(self.text(name.name.span), name.name.span, annotated);
+            variable.is_const = name.attribute.is_some();
+            variable.is_inferred = annotated.is_none();
+            match (annotated, source) {
                 (Some(expected), Some(source)) => {
-                    narrowed = self.check_source(source, expected, |_, _| None);
-                    Some(expected)
+                    let (narrowed, missing) = self.initial(source, expected);
+                    variable.known.narrowed = narrowed;
+                    variable.missing = missing;
                 }
-                (Some(expected), None) => Some(expected),
+                (Some(_), None) => {}
+                (None, Some(source)) if source.is_empty_table() => variable.is_empty_table = true,
                 (None, Some(source)) => {
                     let found = self.infer_source(source);
                     // `local x = nil` waits for its first assignment.
-                    let waits = found == TypeId::NIL && variable.attribute.is_none();
-                    if waits { None } else { Some(found) }
+                    let waits = found == TypeId::NIL && name.attribute.is_none();
+                    variable.ty = (!waits).then_some(found);
                 }
-                (None, None) if variable.attribute.is_some() => Some(TypeId::NIL),
-                (None, None) => None,
-            };
-            types.push((ty, narrowed));
+                (None, None) if name.attribute.is_some() => variable.ty = Some(TypeId::NIL),
+                (None, None) => {}
+            }
+            declared.push(variable);
         }
+        for variable in declared {
+            self.scopes.declare(variable);
+        }
+    }
 
-        for (variable, (ty, narrowed)) in variables.iter().zip(types) {
-            self.scopes.declare(Variable {
-                name: self.text(variable.name.span),
-                is_const: variable.attribute.is_some(),
-                ty,
-                is_inferred: variable.annotation.is_none(),
-                narrowed,
-                is_shared: false,
-            });
+    fn initial(&mut self, source: Source, expected: TypeId) -> (Option<TypeId>, Vec<String>) {
+        if let Source::Value(value) = source
+            && let ExpressionKind::Table { fields } = &value.kind
+        {
+            let (found, missing) = self.table_expecting(fields, expected);
+            if !is_assignable(&self.types, found, expected) {
+                self.mismatch(value.span, expected, found, None);
+                return (None, Vec::new());
+            }
+            return (self.assigned(expected, found), missing);
         }
+        (self.check_source(source, expected, |_, _| None), Vec::new())
     }
 
     fn assignment(&mut self, targets: &[Expression], values: &[Expression]) {
@@ -212,24 +238,70 @@ impl<'a> Checker<'a> {
         let sources = self.sources(values, targets.len());
         let mut changes = Vec::new();
         for (target, source) in targets.iter().zip(sources) {
-            if target.kind != ExpressionKind::Name {
-                self.infer(target);
-                if let Some(source) = source {
-                    self.infer_source(source);
-                }
-                continue;
+            if target.kind == ExpressionKind::Name {
+                let assigned = self.assign(target.span, source);
+                changes.push(Change::Variable(target.span, assigned));
+            } else if let Some((path, known)) = self.assign_place(target, source) {
+                changes.push(Change::Field(path, known));
             }
-            changes.push((target.span, self.assign(target.span, source)));
         }
 
-        for (target, assigned) in changes {
-            if let Some(variable) = self.scopes.variable(self.text(target)) {
-                variable.narrowed = assigned.narrowed.filter(|_| !variable.is_shared);
-                if assigned.first.is_some() {
-                    variable.ty = assigned.first;
+        for change in changes {
+            match change {
+                Change::Variable(target, assigned) => {
+                    if let Some(variable) = self.scopes.variable(self.text(target)) {
+                        variable.known = Known {
+                            narrowed: assigned.narrowed.filter(|_| !variable.is_shared),
+                            paths: Vec::new(),
+                        };
+                        if assigned.first.is_some() {
+                            variable.ty = assigned.first;
+                        }
+                    }
+                }
+                Change::Field(path, known) => {
+                    // A new `a.b` forgets `a.b.c`.
+                    self.set_known(&path, None);
+                    if known.is_some() {
+                        self.set_known(&path, known);
+                    }
                 }
             }
         }
+    }
+
+    fn assign_place(
+        &mut self,
+        target: &Expression,
+        source: Option<Source>,
+    ) -> Option<(Path<'a>, Option<TypeId>)> {
+        if let ExpressionKind::Index { object, .. } = &target.kind
+            && self.empty_table(object).is_some()
+        {
+            let value = source.map(|source| self.infer_source(source));
+            self.fill_empty_table(target, value);
+            return None;
+        }
+        let expected = self.place_type(target);
+        let source = source?;
+        // `t[k] = nil` removes an entry.
+        let removes = matches!(target.kind, ExpressionKind::Index { .. }) && source.is_nil();
+        let known = match expected {
+            Some(expected) if !removes => self.check_source(source, expected, |checker, found| {
+                // A field that started as `0` holds integers.
+                let types = &checker.types;
+                let is_float = types.expand(expected) == TypeId::INTEGER
+                    && types.expand(found) == TypeId::NUMBER;
+                let help = "declare it as `number` in the type of the table, \
+                            or give it a float like `0.0` first";
+                is_float.then(|| help.to_string())
+            }),
+            _ => {
+                self.infer_source(source);
+                None
+            }
+        };
+        Some((self.path(target)?, known))
     }
 
     fn target(&mut self, target: Span) -> (Option<TypeId>, bool) {
@@ -297,7 +369,7 @@ impl<'a> Checker<'a> {
 
     fn function_assignment(&mut self, name: Span, body: &FunctionBody) {
         let (ty, _) = self.target(name);
-        let found = self.function(body, false, ty, None);
+        let found = self.function(body, None, ty, Own::Nothing);
         let mut narrowed = None;
         match ty {
             Some(expected) if is_assignable(&self.types, found, expected) => {
@@ -307,7 +379,10 @@ impl<'a> Checker<'a> {
             None => {}
         }
         if let Some(variable) = self.scopes.variable(self.text(name)) {
-            variable.narrowed = narrowed.filter(|_| !variable.is_shared);
+            variable.known = Known {
+                narrowed: narrowed.filter(|_| !variable.is_shared),
+                paths: Vec::new(),
+            };
             if ty.is_none() {
                 variable.ty = Some(found);
             }
@@ -348,18 +423,27 @@ impl<'a> Checker<'a> {
             StatementKind::GlobalFunction { name, body }
             | StatementKind::LocalFunction { name, body } => {
                 self.declare(name.span, false, TypeId::ERROR);
-                let ty = self.function(body, false, None, Some(name.span));
+                let ty = self.function(body, None, None, Own::Variable(name.span));
                 if let Some(variable) = self.scopes.variable(self.text(name.span)) {
                     variable.ty = Some(ty);
                 }
             }
             StatementKind::Assign { targets, values } => self.assignment(targets, values),
             StatementKind::Call(call) => {
-                let ExpressionKind::Call { callee, arguments } = &call.kind else {
-                    self.infer(call);
-                    return Flow::Next;
+                let results = match &call.kind {
+                    ExpressionKind::Call { callee, arguments } => {
+                        self.call(callee, arguments, call.span, false)
+                    }
+                    ExpressionKind::MethodCall {
+                        object,
+                        method,
+                        arguments,
+                    } => self.method_call(object, *method, arguments, call.span, false),
+                    _ => {
+                        self.infer(call);
+                        return Flow::Next;
+                    }
                 };
-                let results = self.call(callee, arguments, call.span, false);
                 // `error(...)` does not come back.
                 if results.types.first() == Some(&TypeId::NEVER) {
                     return Flow::Ends;
@@ -382,7 +466,7 @@ impl<'a> Checker<'a> {
                 self.enter(body);
                 self.statements(body);
                 self.infer(condition);
-                self.scopes.pop();
+                self.leave();
                 self.scopes.restore(&before);
             }
             StatementKind::If {
@@ -401,7 +485,7 @@ impl<'a> Checker<'a> {
                 self.enter(body);
                 self.declare(variable.span, true, counter);
                 self.statements(body);
-                self.scopes.pop();
+                self.leave();
                 self.scopes.restore(&before);
             }
             StatementKind::GenericFor {
@@ -419,17 +503,14 @@ impl<'a> Checker<'a> {
                     self.declare(variable.span, index == 0, UNTYPED);
                 }
                 self.statements(body);
-                self.scopes.pop();
+                self.leave();
                 self.scopes.restore(&before);
             }
             StatementKind::Function { name, body } => {
-                let variable = name.path[0].span;
                 if name.path.len() == 1 && name.method.is_none() {
-                    self.function_assignment(variable, body);
+                    self.function_assignment(name.path[0].span, body);
                 } else {
-                    // `function a.b()` changes a field of `a`.
-                    self.read(variable);
-                    self.function(body, name.method.is_some(), None, None);
+                    self.function_field(name, body);
                 }
             }
             StatementKind::Goto { label } => {
@@ -454,7 +535,7 @@ impl<'a> Checker<'a> {
     }
 
     // The body can run again, or not at all.
-    fn enter_loop(&mut self, body: &Block) -> Vec<Option<TypeId>> {
+    fn enter_loop(&mut self, body: &Block) -> Vec<Known<'a>> {
         self.forget_assigned(body);
         self.scopes.snapshot()
     }

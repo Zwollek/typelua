@@ -1,0 +1,12 @@
+type Shape =
+  | { kind: "circle", radius: number }
+  | { kind: "rect", width: number, height: number }
+
+local function area(shape: Shape): number
+  if shape.kind == "circle" then
+    return math.pi * shape.radius ^ 2
+  end
+  return shape.width * shape.height
+end
+
+print(area({ kind = "circle", radius = 1 }), area({ kind = "rect", width = 2, height = 3 }))

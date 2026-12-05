@@ -1,0 +1,16 @@
+type Player = { name: string, health: integer, guild: string? }
+
+local hero: Player = { name = "Ada", helth = 100 }
+
+local function heal(player: Player, amount: integer)
+  player.health = player.health + amount
+end
+
+heal({ name = "Linus" }, 5)
+print(hero.nam, hero.guild.name)
+
+local tools = {}
+function tools.run() end
+
+local scores: {integer} = { 1, 2 }
+scores[#scores + 1] = "three"

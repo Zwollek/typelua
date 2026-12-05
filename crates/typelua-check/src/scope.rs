@@ -1,19 +1,44 @@
 //! Scopes with their variables, type names and labels.
 
+use typelua_syntax::Span;
+
 use crate::types::{AliasId, TypeId};
+
+#[derive(Clone, Default)]
+pub(crate) struct Known<'a> {
+    pub(crate) narrowed: Option<TypeId>,
+    pub(crate) paths: Vec<(Vec<&'a [u8]>, TypeId)>,
+}
 
 pub(crate) struct Variable<'a> {
     pub(crate) name: &'a [u8],
+    pub(crate) span: Span,
     pub(crate) is_const: bool,
     pub(crate) ty: Option<TypeId>,
     pub(crate) is_inferred: bool,
-    pub(crate) narrowed: Option<TypeId>,
+    pub(crate) known: Known<'a>,
     pub(crate) is_shared: bool,
+    pub(crate) is_empty_table: bool,
+    pub(crate) missing: Vec<String>,
 }
 
-impl Variable<'_> {
+impl<'a> Variable<'a> {
+    pub(crate) fn new(name: &'a [u8], span: Span, ty: Option<TypeId>) -> Self {
+        Self {
+            name,
+            span,
+            is_const: false,
+            ty,
+            is_inferred: false,
+            known: Known::default(),
+            is_shared: false,
+            is_empty_table: false,
+            missing: Vec::new(),
+        }
+    }
+
     pub(crate) fn current(&self) -> Option<TypeId> {
-        self.narrowed.or(self.ty)
+        self.known.narrowed.or(self.ty)
     }
 }
 
@@ -42,8 +67,17 @@ impl<'a> Scopes<'a> {
         self.scopes.push(Scope::default());
     }
 
-    pub(crate) fn pop(&mut self) {
-        self.scopes.pop();
+    pub(crate) fn pop(&mut self) -> Vec<(Span, Vec<String>)> {
+        let Some(scope) = self.scopes.pop() else {
+            return Vec::new();
+        };
+        let mut unfinished = Vec::new();
+        for variable in scope.variables {
+            if !variable.missing.is_empty() {
+                unfinished.push((variable.span, variable.missing));
+            }
+        }
+        unfinished
     }
 
     // Labels are visible only inside their function.
@@ -77,22 +111,30 @@ impl<'a> Scopes<'a> {
             .flat_map(|scope| scope.variables.iter_mut())
     }
 
-    pub(crate) fn snapshot(&mut self) -> Vec<Option<TypeId>> {
+    pub(crate) fn snapshot(&mut self) -> Vec<Known<'a>> {
         self.variables_mut()
-            .map(|variable| variable.narrowed)
+            .map(|variable| variable.known.clone())
             .collect()
     }
 
-    pub(crate) fn restore(&mut self, snapshot: &[Option<TypeId>]) {
-        for (variable, &narrowed) in self.variables_mut().zip(snapshot) {
-            variable.narrowed = narrowed;
+    pub(crate) fn restore(&mut self, snapshot: &[Known<'a>]) {
+        for (variable, known) in self.variables_mut().zip(snapshot) {
+            variable.known = known.clone();
         }
     }
 
     pub(crate) fn forget_narrowings(&mut self, applies: impl Fn(&[u8]) -> bool) {
         for variable in self.variables_mut() {
             if applies(variable.name) {
-                variable.narrowed = None;
+                variable.known = Known::default();
+            }
+        }
+    }
+
+    pub(crate) fn forget_paths(&mut self, applies: impl Fn(&[u8]) -> bool) {
+        for variable in self.variables_mut() {
+            if applies(variable.name) {
+                variable.known.paths.clear();
             }
         }
     }
@@ -100,9 +142,15 @@ impl<'a> Scopes<'a> {
     pub(crate) fn forget_shared(&mut self) {
         for variable in self.variables_mut() {
             if variable.is_shared {
-                variable.narrowed = None;
+                variable.known.narrowed = None;
             }
         }
+    }
+
+    pub(crate) fn is_in_block(&self, name: &[u8]) -> bool {
+        self.scopes
+            .last()
+            .is_some_and(|scope| scope.variables.iter().any(|variable| variable.name == name))
     }
 
     pub(crate) fn is_outer(&self, name: &[u8]) -> bool {

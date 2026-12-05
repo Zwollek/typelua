@@ -3,6 +3,7 @@ mod functions;
 mod names;
 mod narrowing;
 mod operators;
+mod tables;
 
 use crate::{CheckError, CheckErrorKind, check};
 use typelua_syntax::{lex, parse};

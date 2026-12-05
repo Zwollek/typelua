@@ -23,6 +23,7 @@ impl TypeId {
     // The two halves of `boolean`.
     pub(crate) const TRUE: TypeId = TypeId(9);
     pub(crate) const FALSE: TypeId = TypeId(10);
+    pub(crate) const EMPTY_TABLE: TypeId = TypeId(11);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -96,6 +97,15 @@ pub(crate) struct TableType {
     pub(crate) indexer: Option<(TypeId, TypeId)>,
 }
 
+impl TableType {
+    pub(crate) fn field(&self, name: &str) -> Option<TypeId> {
+        self.fields
+            .iter()
+            .find(|(field, _)| field == name)
+            .map(|&(_, ty)| ty)
+    }
+}
+
 pub(crate) struct Alias {
     pub(crate) name: String,
     pub(crate) parameters: Vec<TypeId>,
@@ -130,6 +140,10 @@ impl TypeTable {
             TypeData::Error,
             TypeData::True,
             TypeData::False,
+            TypeData::Table(TableType {
+                fields: Vec::new(),
+                indexer: None,
+            }),
         ];
         for data in simple {
             table.intern(data);

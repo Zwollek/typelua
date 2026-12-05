@@ -8,7 +8,7 @@ use super::{Checker, UNTYPED};
 use crate::error::CheckErrorKind;
 use crate::relations::is_assignable;
 use crate::scope::Variable;
-use crate::types::{FunctionType, TableType, TypeData, TypeId, TypeList};
+use crate::types::{AliasId, FunctionType, TableType, TypeData, TypeId, TypeList};
 
 pub(super) struct FunctionState {
     declared: Option<TypeList>,
@@ -27,29 +27,39 @@ impl FunctionState {
     }
 }
 
-fn rest_of(ty: TypeId) -> TypeList {
+pub(super) fn rest_of(ty: TypeId) -> TypeList {
     TypeList {
         types: Vec::new(),
         rest: Some(ty),
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Own<'s> {
+    Nothing,
+    Variable(Span),
+    Field(AliasId, &'s str),
+}
+
 impl Checker<'_> {
-    // `own_name` is the variable of `local function f`, which the body can call.
+    // `receiver` is the type of `self` in a method.
     pub(super) fn function(
         &mut self,
         function: &FunctionBody,
-        is_method: bool,
+        receiver: Option<TypeId>,
         expected: Option<TypeId>,
-        own_name: Option<Span>,
+        own: Own,
     ) -> TypeId {
         let hint = self.function_hint(expected);
+        // `self` comes before the written parameters.
+        let first = usize::from(receiver.is_some());
         // The body runs later.
         let outer = self.scopes.snapshot();
         let shared = self.shared;
-        let assigned = &self.assigned;
+        let (assigned, roots) = (&self.assigned, &self.assigned_roots);
         self.scopes
             .forget_narrowings(|name| assigned.contains(&name));
+        self.scopes.forget_paths(|name| roots.contains(&name));
         let outer_start = self.scopes.enter_function();
         self.scopes.push();
         self.declare_labels(&function.body);
@@ -58,8 +68,11 @@ impl Checker<'_> {
         self.declare_aliases(&function.body);
 
         let mut types = Vec::new();
+        types.extend(receiver);
         for (index, parameter) in function.parameters.iter().enumerate() {
-            let expected = hint.as_ref().and_then(|hint| hint.parameters.get(index));
+            let expected = hint
+                .as_ref()
+                .and_then(|hint| hint.parameters.get(first + index));
             types.push(self.parameter_type(&parameter.annotation, parameter.name.span, expected));
         }
         let mut rest = None;
@@ -78,7 +91,7 @@ impl Checker<'_> {
         };
 
         let mut is_pending = false;
-        if let Some(name) = own_name {
+        if !matches!(own, Own::Nothing) {
             // The results are not known inside the body.
             let results = declared.clone().unwrap_or_else(|| rest_of(TypeId::ERROR));
             let provisional = self.types.function(FunctionType {
@@ -86,8 +99,14 @@ impl Checker<'_> {
                 parameters: parameters.clone(),
                 results,
             });
-            if let Some(variable) = self.scopes.variable(self.text(name)) {
-                variable.ty = Some(provisional);
+            match own {
+                Own::Variable(name) => {
+                    if let Some(variable) = self.scopes.variable(self.text(name)) {
+                        variable.ty = Some(provisional);
+                    }
+                }
+                Own::Field(alias, field) => self.set_alias_field(alias, field, provisional),
+                Own::Nothing => {}
             }
             if declared.is_none() {
                 self.pending.push(provisional);
@@ -95,17 +114,13 @@ impl Checker<'_> {
             }
         }
 
-        if is_method {
-            self.scopes.declare(Variable {
-                name: b"self",
-                is_const: false,
-                ty: Some(UNTYPED),
-                is_inferred: false,
-                narrowed: None,
-                is_shared: false,
-            });
+        if let Some(receiver) = receiver {
+            // `self` has no span of its own.
+            let nowhere = Span::new(0, 0);
+            self.scopes
+                .declare(Variable::new(b"self", nowhere, Some(receiver)));
         }
-        for (parameter, &ty) in function.parameters.iter().zip(&parameters.types) {
+        for (parameter, &ty) in function.parameters.iter().zip(&parameters.types[first..]) {
             self.declare(parameter.name.span, false, ty);
         }
         if let Some(name) = function.vararg.as_ref().and_then(|vararg| vararg.name) {
@@ -126,7 +141,7 @@ impl Checker<'_> {
             Some(state) => state.returns,
             None => Vec::new(),
         };
-        self.scopes.pop();
+        self.leave();
         self.scopes.leave_function(outer_start);
         self.scopes.restore(&outer);
         if self.shared != shared {
@@ -281,11 +296,27 @@ impl Checker<'_> {
             return self.call_builtin(builtin, arguments);
         }
         let callee_type = self.infer(callee);
+        self.call_type(callee_type, callee.span, None, arguments, span, is_used)
+    }
+
+    // `receiver` is the object of a method call.
+    pub(super) fn call_type(
+        &mut self,
+        callee_type: TypeId,
+        callee: Span,
+        receiver: Option<(TypeId, Span)>,
+        arguments: &[Expression],
+        span: Span,
+        is_used: bool,
+    ) -> TypeList {
         let expanded = self.types.expand(callee_type);
         let function = match self.types.get(expanded) {
             TypeData::Function(function) => function.clone(),
             TypeData::Any | TypeData::Error => {
-                self.infer_all(arguments);
+                // An empty table keeps waiting for its type.
+                for argument in arguments {
+                    self.infer_expecting(argument, expanded);
+                }
                 return rest_of(expanded);
             }
             _ => {
@@ -294,9 +325,9 @@ impl Checker<'_> {
                 let is_optional = is_assignable(&self.types, TypeId::NIL, callee_type);
                 if is_optional && callee_type != TypeId::NIL {
                     let help = "this value can be `nil`; check for `nil` first".to_string();
-                    self.error_with_help(kind, callee.span, help);
+                    self.error_with_help(kind, callee, help);
                 } else {
-                    self.error(kind, callee.span);
+                    self.error(kind, callee);
                 }
                 return rest_of(TypeId::ERROR);
             }
@@ -307,7 +338,29 @@ impl Checker<'_> {
             return rest_of(UNTYPED);
         }
 
-        self.check_list(arguments, &function.parameters, "argument", span);
+        let mut parameters = function.parameters;
+        if let Some((object_type, object)) = receiver {
+            match parameters.get(0) {
+                Some(wanted) if !is_assignable(&self.types, object_type, wanted) => {
+                    self.mismatch(object, wanted, object_type, None);
+                }
+                Some(_) => {}
+                None => {
+                    self.infer_all(arguments);
+                    let kind = CheckErrorKind::Count {
+                        expected: "0 arguments".to_string(),
+                        found: arguments.len() + 1,
+                    };
+                    let help = "a call with `:` passes the object as the first argument";
+                    self.error_with_help(kind, span, help.to_string());
+                    return function.results;
+                }
+            }
+            if !parameters.types.is_empty() {
+                parameters.types.remove(0);
+            }
+        }
+        self.check_list(arguments, &parameters, "argument", span);
         if self.pending.contains(&callee_type) {
             if is_used {
                 self.error_with_help(
@@ -327,12 +380,10 @@ impl Checker<'_> {
                 Some(self.call(callee, arguments, expression.span, true))
             }
             ExpressionKind::MethodCall {
-                object, arguments, ..
-            } => {
-                self.infer(object);
-                self.infer_all(arguments);
-                Some(rest_of(UNTYPED))
-            }
+                object,
+                method,
+                arguments,
+            } => Some(self.method_call(object, *method, arguments, expression.span, true)),
             ExpressionKind::Vararg => Some(rest_of(self.vararg())),
             _ => None,
         }

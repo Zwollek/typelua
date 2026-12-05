@@ -1,0 +1,23 @@
+type Account = { owner: string, balance: number, __index: Account }
+
+local Account = {} as Account
+Account.__index = Account
+
+function Account.new(owner: string): Account
+  local self = setmetatable({}, Account) as Account
+  self.owner = owner
+  self.balance = 0
+  return self
+end
+
+function Account:deposit(amount: number)
+  self.balance = self.balance + amount
+end
+
+function Account:summary(): string
+  return self.owner .. ": " .. self.balance
+end
+
+local account = Account.new("Ada")
+account:deposit(120.5)
+print(account:summary())

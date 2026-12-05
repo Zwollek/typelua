@@ -1,6 +1,6 @@
 //! Relations between types.
 
-use crate::types::{FunctionType, TypeData, TypeId, TypeTable};
+use crate::types::{FunctionType, TableType, TypeData, TypeId, TypeTable};
 
 pub(crate) fn is_assignable(types: &TypeTable, from: TypeId, to: TypeId) -> bool {
     let mut relation = Relation {
@@ -71,7 +71,37 @@ impl Relation<'_> {
             (TypeData::Literal(_), TypeData::String) => true,
             (TypeData::True | TypeData::False, TypeData::Boolean) => true,
             (TypeData::Function(from), TypeData::Function(to)) => self.function_fits(from, to),
+            (TypeData::Table(from), TypeData::Table(to)) => self.table_fits(from, to),
             _ => false,
+        }
+    }
+
+    fn table_fits(&mut self, from: &TableType, to: &TableType) -> bool {
+        for (name, wanted) in &to.fields {
+            let fits = match from.field(name) {
+                Some(found) => self.is_assignable(found, *wanted),
+                // A missing field reads as `nil`.
+                None => self.is_assignable(TypeId::NIL, *wanted),
+            };
+            if !fits {
+                return false;
+            }
+        }
+        let Some((wanted_key, wanted_value)) = to.indexer else {
+            return true;
+        };
+        match from.indexer {
+            Some((key, value)) => {
+                self.fits_either_way(key, wanted_key) && self.is_assignable(value, wanted_value)
+            }
+            // `{ a = 1 }` as `{ [string]: integer }`.
+            None => {
+                self.is_assignable(TypeId::STRING, wanted_key)
+                    && from
+                        .fields
+                        .iter()
+                        .all(|&(_, ty)| self.is_assignable(ty, wanted_value))
+            }
         }
     }
 

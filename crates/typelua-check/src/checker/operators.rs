@@ -208,6 +208,10 @@ impl Checker<'_> {
     }
 
     fn length(&mut self, expression: &Expression) -> TypeId {
+        // `t[#t + 1] = v` on a table that waits for its type.
+        if self.empty_table(expression).is_some() {
+            return TypeId::INTEGER;
+        }
         let ty = self.infer(expression);
         match self.operand(ty) {
             Operand::Error => TypeId::ERROR,

@@ -46,6 +46,18 @@ pub enum CheckErrorKind {
     /// The result of `type` is compared with a string it never returns.
     TypeName(String),
 
+    /// A table type has no field of this name.
+    UnknownField { field: String, ty: String },
+
+    /// A table leaves out fields its type needs.
+    MissingFields(Vec<String>),
+
+    /// A value without fields or elements is indexed.
+    NotIndexable(String),
+
+    /// A table is indexed with a key it does not take.
+    Index { ty: String, key: String },
+
     /// A parameter has no type.
     ParameterNeedsType,
 
@@ -98,6 +110,13 @@ impl fmt::Display for CheckErrorKind {
             Self::RecursiveFunction => f.write_str("recursive function needs a result type"),
             Self::MissingReturn => f.write_str("function can end without returning a value"),
             Self::TypeName(name) => write!(f, "`type` never returns `\"{name}\"`"),
+            Self::UnknownField { field, ty } => write!(f, "no field `{field}` in `{ty}`"),
+            Self::MissingFields(fields) => {
+                let word = if fields.len() == 1 { "field" } else { "fields" };
+                write!(f, "missing {word} `{}`", fields.join("`, `"))
+            }
+            Self::NotIndexable(ty) => write!(f, "cannot index `{ty}`"),
+            Self::Index { ty, key } => write!(f, "cannot index `{ty}` with `{key}`"),
             Self::ParameterNeedsType => f.write_str("parameter needs a type"),
             Self::UnknownVariableType(name) => write!(f, "type of `{name}` is not known yet"),
             Self::UnknownType(name) => write!(f, "unknown type `{name}`"),

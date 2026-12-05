@@ -1,0 +1,35 @@
+type User = { name: string, age: integer, email: string? }
+
+local users: {User} = {
+  { name = "Ada", age = 36 },
+  { name = "Linus", age = 28, email = "linus@example.com" },
+}
+
+local function oldest(list: {User}): User?
+  local best: User? = nil
+  for i = 1, #list do
+    local user = list[i]
+    if best == nil or user.age > best.age then
+      best = user
+    end
+  end
+  return best
+end
+
+local function names(list: {User}): {string}
+  local result = {}
+  for i = 1, #list do
+    result[#result + 1] = list[i].name
+  end
+  return result
+end
+
+local function contact(user: User): string
+  if user.email then
+    return user.name .. " <" .. user.email .. ">"
+  end
+  return user.name
+end
+
+local first = oldest(users)
+print(first and contact(first), names(users)[1])

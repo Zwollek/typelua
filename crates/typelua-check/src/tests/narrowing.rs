@@ -1,7 +1,7 @@
 use super::{errors, helps, passes, type_after};
 
 /// The type each `local p: never = x` line finds; other errors come back whole.
-fn found(source: &str) -> Vec<String> {
+pub(super) fn found(source: &str) -> Vec<String> {
     let mut types = Vec::new();
     for error in errors(source) {
         let found = error

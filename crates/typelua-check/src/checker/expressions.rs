@@ -1,10 +1,11 @@
 //! Types of expressions.
 
 use typelua_syntax::Span;
-use typelua_syntax::ast::{BinaryOperator, Expression, ExpressionKind, TableFieldKind};
+use typelua_syntax::ast::{BinaryOperator, Expression, ExpressionKind};
 
+use super::Checker;
 use super::annotations::string_value;
-use super::{Checker, UNTYPED};
+use super::functions::Own;
 use crate::error::CheckErrorKind;
 use crate::relations::is_assignable;
 use crate::types::{TypeData, TypeId};
@@ -45,46 +46,26 @@ impl Checker<'_> {
                 self.infer(value);
                 self.resolve(&target.value)
             }
-            ExpressionKind::Function(body) => self.function(body, false, None, None),
+            ExpressionKind::Function(body) => self.function(body, None, None, Own::Nothing),
             ExpressionKind::Unary { operator, operand } => self.unary(*operator, operand),
             ExpressionKind::Binary {
                 operator,
                 left,
                 right,
             } => self.binary(*operator, left, right, expression.span),
-            ExpressionKind::Field { object, .. } => {
-                self.infer(object);
-                UNTYPED
-            }
-            ExpressionKind::Index { object, key } => {
-                self.infer(object);
-                self.infer(key);
-                UNTYPED
-            }
+            ExpressionKind::Field { object, name } => self.field(expression, object, *name),
+            ExpressionKind::Index { object, key } => self.index(object, key),
             ExpressionKind::Call { callee, arguments } => {
                 self.call(callee, arguments, expression.span, true).at(0)
             }
             ExpressionKind::MethodCall {
-                object, arguments, ..
-            } => {
-                self.infer(object);
-                self.infer_all(arguments);
-                UNTYPED
-            }
-            ExpressionKind::Table { fields } => {
-                for field in fields {
-                    match &field.kind {
-                        TableFieldKind::Positional(value) | TableFieldKind::Named { value, .. } => {
-                            self.infer(value);
-                        }
-                        TableFieldKind::Keyed { key, value } => {
-                            self.infer(key);
-                            self.infer(value);
-                        }
-                    }
-                }
-                UNTYPED
-            }
+                object,
+                method,
+                arguments,
+            } => self
+                .method_call(object, *method, arguments, expression.span, true)
+                .at(0),
+            ExpressionKind::Table { fields } => self.table(fields),
             ExpressionKind::Vararg => self.vararg(),
             ExpressionKind::Error => TypeId::ERROR,
         }
@@ -107,6 +88,11 @@ impl Checker<'_> {
         };
         if let Some(ty) = variable.current() {
             return ty;
+        }
+        // Never filled.
+        if variable.is_empty_table {
+            self.set_table_type(text, TypeId::EMPTY_TABLE);
+            return TypeId::EMPTY_TABLE;
         }
         // One error is enough for a variable.
         variable.ty = Some(TypeId::ERROR);
@@ -140,12 +126,49 @@ impl Checker<'_> {
             ExpressionKind::String if self.expects_literal(expected) => {
                 self.types.literal(string_value(self.text(expression.span)))
             }
-            ExpressionKind::Function(body) => self.function(body, false, Some(expected), None),
+            ExpressionKind::Function(body) => {
+                self.function(body, None, Some(expected), Own::Nothing)
+            }
+            ExpressionKind::Table { fields } => {
+                let (ty, missing) = self.table_expecting(fields, expected);
+                if !missing.is_empty() {
+                    self.error(CheckErrorKind::MissingFields(missing), expression.span);
+                }
+                ty
+            }
+            ExpressionKind::Name if self.empty_table(expression).is_some() => {
+                self.table_variable(expression, expected)
+            }
             ExpressionKind::Binary {
                 operator: BinaryOperator::And | BinaryOperator::Or,
                 ..
             } => self.condition(expression, Some(expected)).ty,
             _ => self.infer(expression),
+        }
+    }
+
+    fn table_variable(&mut self, expression: &Expression, expected: TypeId) -> TypeId {
+        let expanded = self.types.expand(expected);
+        let target = match self.types.get(expanded) {
+            TypeData::Table(_) => Some(expected),
+            TypeData::Union(members) => {
+                let is_table = |id: &TypeId| {
+                    matches!(self.types.get(self.types.expand(*id)), TypeData::Table(_))
+                };
+                let mut tables = members.iter().copied().filter(is_table);
+                let only = tables.next();
+                only.filter(|_| tables.next().is_none())
+            }
+            // `any` says nothing about the table.
+            TypeData::Any | TypeData::Unknown | TypeData::Error => return expected,
+            _ => None,
+        };
+        match target {
+            Some(target) => {
+                self.set_table_type(self.text(expression.span), target);
+                target
+            }
+            None => self.infer(expression),
         }
     }
 

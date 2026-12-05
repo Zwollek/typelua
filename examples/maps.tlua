@@ -1,0 +1,16 @@
+local function count_words(words: {string}): { [string]: integer }
+  local counts: { [string]: integer } = {}
+  for i = 1, #words do
+    local word = words[i]
+    counts[word] = (counts[word] or 0) + 1
+  end
+  return counts
+end
+
+local ages = { ada = 36, linus = 28 }
+local counts = count_words({ "a", "b", "a" })
+
+for name, age in pairs(ages) do
+  print(name, age + 1)
+end
+print(counts.a, counts["b"])
