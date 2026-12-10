@@ -5,7 +5,7 @@ use typelua_syntax::ast::{BinaryOperator, Expression, ExpressionKind};
 
 use super::Checker;
 use super::annotations::string_value;
-use super::functions::Own;
+use super::functions::{Own, Usage};
 use crate::error::CheckErrorKind;
 use crate::relations::is_assignable;
 use crate::types::{TypeData, TypeId};
@@ -55,15 +55,15 @@ impl Checker<'_> {
             } => self.binary(*operator, left, right, expression.span),
             ExpressionKind::Field { object, name } => self.field(expression, object, *name),
             ExpressionKind::Index { object, key } => self.index(object, key),
-            ExpressionKind::Call { callee, arguments } => {
-                self.call(callee, arguments, expression.span, true).at(0)
-            }
+            ExpressionKind::Call { callee, arguments } => self
+                .call(callee, arguments, expression.span, Usage::Value)
+                .at(0),
             ExpressionKind::MethodCall {
                 object,
                 method,
                 arguments,
             } => self
-                .method_call(object, *method, arguments, expression.span, true)
+                .method_call(object, *method, arguments, expression.span, Usage::Value)
                 .at(0),
             ExpressionKind::Table { fields } => self.table(fields),
             ExpressionKind::Vararg => self.vararg(),
@@ -135,6 +135,19 @@ impl Checker<'_> {
                     self.error(CheckErrorKind::MissingFields(missing), expression.span);
                 }
                 ty
+            }
+            ExpressionKind::Call { callee, arguments } => {
+                let usage = Usage::Expected(expected);
+                self.call(callee, arguments, expression.span, usage).at(0)
+            }
+            ExpressionKind::MethodCall {
+                object,
+                method,
+                arguments,
+            } => {
+                let usage = Usage::Expected(expected);
+                self.method_call(object, *method, arguments, expression.span, usage)
+                    .at(0)
             }
             ExpressionKind::Name if self.empty_table(expression).is_some() => {
                 self.table_variable(expression, expected)

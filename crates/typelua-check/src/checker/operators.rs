@@ -138,7 +138,7 @@ impl Checker<'_> {
     }
 
     fn operand(&self, ty: TypeId) -> Operand {
-        match self.types.get(self.types.expand(ty)) {
+        match self.types.get(self.types.bound(ty)) {
             TypeData::Any => Operand::Any,
             TypeData::Error => Operand::Error,
             TypeData::Integer => Operand::Integer,
@@ -227,7 +227,7 @@ impl Checker<'_> {
     }
 
     fn is_sequence(&self, ty: TypeId) -> bool {
-        match self.types.get(self.types.expand(ty)) {
+        match self.types.get(self.types.bound(ty)) {
             TypeData::Table(table) => {
                 matches!(table.indexer, Some((TypeId::INTEGER, _)))
             }

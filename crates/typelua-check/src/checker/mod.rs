@@ -4,6 +4,7 @@ mod annotations;
 mod builtins;
 mod expressions;
 mod functions;
+mod generics;
 mod narrow;
 mod operators;
 mod statements;
@@ -56,8 +57,7 @@ const STANDARD_GLOBALS: &[&str] = &[
     "xpcall",
 ];
 
-// Loop variables, string methods and generic calls are not typed yet;
-// this fits everything.
+// Loop variables and string methods are not typed yet; this fits everything.
 const UNTYPED: TypeId = TypeId::ERROR;
 
 pub(crate) struct Checker<'a> {
@@ -66,6 +66,7 @@ pub(crate) struct Checker<'a> {
     scopes: Scopes<'a>,
     functions: Vec<FunctionState>,
     pending: Vec<TypeId>,
+    inferring: Vec<TypeId>,
     assigned: Vec<&'a [u8]>,
     assigned_roots: Vec<&'a [u8]>,
     shared: usize,
@@ -80,6 +81,7 @@ impl<'a> Checker<'a> {
             scopes: Scopes::default(),
             functions: vec![FunctionState::chunk()],
             pending: Vec::new(),
+            inferring: Vec::new(),
             assigned: Vec::new(),
             assigned_roots: Vec::new(),
             shared: 0,

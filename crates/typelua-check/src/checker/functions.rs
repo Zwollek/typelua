@@ -3,8 +3,8 @@
 use typelua_syntax::Span;
 use typelua_syntax::ast::{Expression, ExpressionKind, FunctionBody, TypeAnnotation};
 
+use super::Checker;
 use super::narrow::Flow;
-use super::{Checker, UNTYPED};
 use crate::error::CheckErrorKind;
 use crate::relations::is_assignable;
 use crate::scope::Variable;
@@ -32,6 +32,13 @@ pub(super) fn rest_of(ty: TypeId) -> TypeList {
         types: Vec::new(),
         rest: Some(ty),
     }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Usage {
+    Statement,
+    Value,
+    Expected(TypeId),
 }
 
 #[derive(Clone, Copy)]
@@ -65,6 +72,7 @@ impl Checker<'_> {
         self.declare_labels(&function.body);
         let generics = self.fresh_parameters(&function.generics);
         self.declare_parameters(&function.generics, &generics);
+        self.resolve_constraints(&function.generics, &generics);
         self.declare_aliases(&function.body);
 
         let mut types = Vec::new();
@@ -72,7 +80,9 @@ impl Checker<'_> {
         for (index, parameter) in function.parameters.iter().enumerate() {
             let expected = hint
                 .as_ref()
-                .and_then(|hint| hint.parameters.get(first + index));
+                .and_then(|hint| hint.parameters.get(first + index))
+                // Still open in a generic call.
+                .filter(|ty| !self.types.mentions(*ty, &self.inferring));
             types.push(self.parameter_type(&parameter.annotation, parameter.name.span, expected));
         }
         let mut rest = None;
@@ -81,13 +91,19 @@ impl Checker<'_> {
                 Some(name) => Span::new(vararg.span.start, name.span.end),
                 None => vararg.span,
             };
-            let expected = hint.as_ref().and_then(|hint| hint.parameters.rest);
+            let expected = hint
+                .as_ref()
+                .and_then(|hint| hint.parameters.rest)
+                .filter(|ty| !self.types.mentions(*ty, &self.inferring));
             rest = Some(self.parameter_type(&vararg.annotation, span, expected));
         }
         let parameters = TypeList { types, rest };
         let declared = match &function.results {
             Some(results) => Some(self.resolve_results(&results.value)),
-            None => hint.map(|hint| hint.results),
+            None => hint.map(|hint| hint.results).filter(|results| {
+                let mut all = results.types.iter().chain(&results.rest);
+                all.all(|ty| !self.types.mentions(*ty, &self.inferring))
+            }),
         };
 
         let mut is_pending = false;
@@ -284,19 +300,18 @@ impl Checker<'_> {
             .unwrap_or(TypeId::ERROR)
     }
 
-    // `is_used` is false for a call that is a statement.
     pub(super) fn call(
         &mut self,
         callee: &Expression,
         arguments: &[Expression],
         span: Span,
-        is_used: bool,
+        usage: Usage,
     ) -> TypeList {
         if let Some(builtin) = self.builtin(callee) {
             return self.call_builtin(builtin, arguments);
         }
         let callee_type = self.infer(callee);
-        self.call_type(callee_type, callee.span, None, arguments, span, is_used)
+        self.call_type(callee_type, callee.span, None, arguments, span, usage)
     }
 
     // `receiver` is the object of a method call.
@@ -307,9 +322,9 @@ impl Checker<'_> {
         receiver: Option<(TypeId, Span)>,
         arguments: &[Expression],
         span: Span,
-        is_used: bool,
+        usage: Usage,
     ) -> TypeList {
-        let expanded = self.types.expand(callee_type);
+        let expanded = self.types.bound(callee_type);
         let function = match self.types.get(expanded) {
             TypeData::Function(function) => function.clone(),
             TypeData::Any | TypeData::Error => {
@@ -332,10 +347,25 @@ impl Checker<'_> {
                 return rest_of(TypeId::ERROR);
             }
         };
-        // Calls of generic functions are not checked yet.
+        let is_recursive = self.pending.contains(&callee_type);
+        if is_recursive && !matches!(usage, Usage::Statement) {
+            self.error_with_help(
+                CheckErrorKind::RecursiveFunction,
+                span,
+                "write the result type after the parameters, like `): number`".to_string(),
+            );
+        }
         if !function.generics.is_empty() {
-            self.infer_all(arguments);
-            return rest_of(UNTYPED);
+            let expected = match usage {
+                Usage::Expected(expected) => Some(expected),
+                _ => None,
+            };
+            let results = self.generic_call(&function, receiver, arguments, span, expected);
+            return if is_recursive {
+                rest_of(TypeId::ERROR)
+            } else {
+                results
+            };
         }
 
         let mut parameters = function.parameters;
@@ -361,29 +391,27 @@ impl Checker<'_> {
             }
         }
         self.check_list(arguments, &parameters, "argument", span);
-        if self.pending.contains(&callee_type) {
-            if is_used {
-                self.error_with_help(
-                    CheckErrorKind::RecursiveFunction,
-                    span,
-                    "write the result type after the parameters, like `): number`".to_string(),
-                );
-            }
+        if is_recursive {
             return rest_of(TypeId::ERROR);
         }
         function.results
     }
 
-    pub(super) fn results_of(&mut self, expression: &Expression) -> Option<TypeList> {
+    pub(super) fn results_of(
+        &mut self,
+        expression: &Expression,
+        expected: Option<TypeId>,
+    ) -> Option<TypeList> {
+        let usage = expected.map_or(Usage::Value, Usage::Expected);
         match &expression.kind {
             ExpressionKind::Call { callee, arguments } => {
-                Some(self.call(callee, arguments, expression.span, true))
+                Some(self.call(callee, arguments, expression.span, usage))
             }
             ExpressionKind::MethodCall {
                 object,
                 method,
                 arguments,
-            } => Some(self.method_call(object, *method, arguments, expression.span, true)),
+            } => Some(self.method_call(object, *method, arguments, expression.span, usage)),
             ExpressionKind::Vararg => Some(rest_of(self.vararg())),
             _ => None,
         }
@@ -394,7 +422,7 @@ impl Checker<'_> {
         let mut list = TypeList::default();
         for (index, value) in values.iter().enumerate() {
             let is_last = index + 1 == values.len();
-            if is_last && let Some(spread) = self.results_of(value) {
+            if is_last && let Some(spread) = self.results_of(value, None) {
                 list.types.extend(spread.types);
                 list.rest = spread.rest;
             } else {
@@ -416,7 +444,7 @@ impl Checker<'_> {
         let mut first_extra = None;
         for (index, value) in values.iter().enumerate() {
             let is_last = index + 1 == values.len();
-            if is_last && let Some(spread) = self.results_of(value) {
+            if is_last && let Some(spread) = self.results_of(value, expected.get(index)) {
                 found = index + spread.types.len();
                 is_open = spread.rest.is_some();
                 // Values a call gives past the end of the list are dropped.
@@ -445,6 +473,18 @@ impl Checker<'_> {
             }
         }
 
+        self.check_count(found, is_open, first_extra, expected, what, whole);
+    }
+
+    pub(super) fn check_count(
+        &mut self,
+        found: usize,
+        is_open: bool,
+        first_extra: Option<Span>,
+        expected: &TypeList,
+        what: &'static str,
+        whole: Span,
+    ) {
         // Trailing positions that take `nil` are optional.
         let required = expected
             .types

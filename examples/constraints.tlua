@@ -1,0 +1,23 @@
+type Named = { name: string }
+
+local function longest_name<T: Named>(items: {T}): T?
+  local best: T? = nil
+  for i = 1, #items do
+    if best == nil or #items[i].name > #best.name then
+      best = items[i]
+    end
+  end
+  return best
+end
+
+local function default<T>(value: T?, fallback: T): T
+  if value == nil then
+    return fallback
+  end
+  return value
+end
+
+local users = { { name = "Ada", age = 36 }, { name = "Grace", age = 45 } }
+local longest = longest_name(users)
+
+print(longest and longest.age, default(nil, "none"))

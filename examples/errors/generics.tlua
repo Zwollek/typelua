@@ -1,0 +1,12 @@
+local function replace<T>(items: {T}, index: integer, item: T)
+  items[index] = item
+end
+
+replace({ 1, 2, 3 }, 1, "one")
+replace("abc", 1, "x")
+
+local function longest<T: { name: string }>(items: {T}): T?
+  return items[1]
+end
+
+print(longest({ 1, 2 }))

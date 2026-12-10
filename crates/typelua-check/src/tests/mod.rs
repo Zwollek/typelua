@@ -1,5 +1,6 @@
 mod core;
 mod functions;
+mod generics;
 mod names;
 mod narrowing;
 mod operators;

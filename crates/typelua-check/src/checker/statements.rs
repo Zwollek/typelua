@@ -6,7 +6,7 @@ use typelua_syntax::ast::{
     StatementKind,
 };
 
-use super::functions::Own;
+use super::functions::{Own, Usage};
 use super::narrow::{Assignments, Flow, Path, assigned_names, unparenthesized};
 use super::{Checker, UNTYPED};
 use crate::error::CheckErrorKind;
@@ -132,14 +132,21 @@ impl<'a> Checker<'a> {
         });
     }
 
-    fn sources<'e>(&mut self, values: &'e [Expression], count: usize) -> Vec<Option<Source<'e>>> {
-        let (singles, spread) = match values.split_last() {
-            Some((last, rest)) => match self.results_of(last) {
-                Some(results) => (rest, Some((results, last.span))),
-                None => (values, None),
-            },
-            None => (values, None),
-        };
+    fn sources<'e>(
+        &mut self,
+        values: &'e [Expression],
+        count: usize,
+        expected: impl Fn(&mut Self, usize) -> Option<TypeId>,
+    ) -> Vec<Option<Source<'e>>> {
+        let mut spread = None;
+        let mut singles = values;
+        if let Some((last, rest)) = values.split_last() {
+            let expected = expected(self, rest.len());
+            if let Some(results) = self.results_of(last, expected) {
+                spread = Some((results, last.span));
+                singles = rest;
+            }
+        }
         let mut sources = Vec::new();
         for index in 0..count {
             let source = match (singles.get(index), &spread) {
@@ -184,14 +191,17 @@ impl<'a> Checker<'a> {
     }
 
     fn declaration(&mut self, variables: &[AttributedName], values: &[Expression]) {
+        let mut annotations = Vec::new();
+        for name in variables {
+            let annotation = name.annotation.as_ref();
+            annotations.push(annotation.map(|annotation| self.resolve(&annotation.value)));
+        }
         // Values first: in `local x = x` the right `x` is the outer one.
-        let sources = self.sources(values, variables.len());
+        let sources = self.sources(values, variables.len(), |_, index| {
+            annotations.get(index).copied().flatten()
+        });
         let mut declared = Vec::new();
-        for (name, source) in variables.iter().zip(sources) {
-            let annotated = name
-                .annotation
-                .as_ref()
-                .map(|annotation| self.resolve(&annotation.value));
+        for ((name, source), &annotated) in variables.iter().zip(sources).zip(&annotations) {
             let mut variable = Variable::new(self.text(name.name.span), name.name.span, annotated);
             variable.is_const = name.attribute.is_some();
             variable.is_inferred = annotated.is_none();
@@ -235,7 +245,13 @@ impl<'a> Checker<'a> {
 
     fn assignment(&mut self, targets: &[Expression], values: &[Expression]) {
         // Every value is read before any target changes.
-        let sources = self.sources(values, targets.len());
+        let sources = self.sources(values, targets.len(), |checker, index| {
+            let target = targets.get(index)?;
+            if target.kind != ExpressionKind::Name {
+                return None;
+            }
+            checker.scopes.variable(checker.text(target.span))?.ty
+        });
         let mut changes = Vec::new();
         for (target, source) in targets.iter().zip(sources) {
             if target.kind == ExpressionKind::Name {
@@ -432,13 +448,13 @@ impl<'a> Checker<'a> {
             StatementKind::Call(call) => {
                 let results = match &call.kind {
                     ExpressionKind::Call { callee, arguments } => {
-                        self.call(callee, arguments, call.span, false)
+                        self.call(callee, arguments, call.span, Usage::Statement)
                     }
                     ExpressionKind::MethodCall {
                         object,
                         method,
                         arguments,
-                    } => self.method_call(object, *method, arguments, call.span, false),
+                    } => self.method_call(object, *method, arguments, call.span, Usage::Statement),
                     _ => {
                         self.infer(call);
                         return Flow::Next;

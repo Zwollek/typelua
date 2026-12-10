@@ -72,6 +72,11 @@ impl Relation<'_> {
             (TypeData::True | TypeData::False, TypeData::Boolean) => true,
             (TypeData::Function(from), TypeData::Function(to)) => self.function_fits(from, to),
             (TypeData::Table(from), TypeData::Table(to)) => self.table_fits(from, to),
+            // `T: Shape` fits what `Shape` fits.
+            (TypeData::Parameter { .. }, _) => match types.constraint(from) {
+                Some(constraint) => self.is_assignable(constraint, to),
+                None => false,
+            },
             _ => false,
         }
     }

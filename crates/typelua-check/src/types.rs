@@ -110,13 +110,21 @@ pub(crate) struct Alias {
     pub(crate) name: String,
     pub(crate) parameters: Vec<TypeId>,
     pub(crate) value: TypeId,
+    is_ready: bool,
+    uses: Vec<TypeId>,
 }
+
+// Stops a type that grows forever, like `T<{A}>` inside `T<A>`.
+const MAX_INSTANCE_DEPTH: u32 = 32;
 
 pub(crate) struct TypeTable {
     types: Vec<TypeData>,
     interned: HashMap<TypeData, TypeId>,
     aliases: Vec<Alias>,
     parameters: u32,
+    instances: HashMap<TypeId, TypeId>,
+    instance_depth: u32,
+    constraints: HashMap<TypeId, TypeId>,
 }
 
 impl TypeTable {
@@ -126,6 +134,9 @@ impl TypeTable {
             interned: HashMap::new(),
             aliases: Vec::new(),
             parameters: 0,
+            instances: HashMap::new(),
+            instance_depth: 0,
+            constraints: HashMap::new(),
         };
         // The order matches the constants of `TypeId`.
         let simple = [
@@ -178,7 +189,150 @@ impl TypeTable {
     }
 
     pub(crate) fn named(&mut self, alias: AliasId, arguments: Vec<TypeId>) -> TypeId {
-        self.intern(TypeData::Named { alias, arguments })
+        let has_arguments = !arguments.is_empty();
+        let id = self.intern(TypeData::Named { alias, arguments });
+        let entry = &mut self.aliases[alias.0 as usize];
+        if has_arguments && !entry.uses.contains(&id) {
+            entry.uses.push(id);
+            if entry.is_ready {
+                self.instantiate(id);
+            }
+        }
+        id
+    }
+
+    fn instantiate(&mut self, id: TypeId) {
+        let TypeData::Named { alias, arguments } = self.get(id) else {
+            return;
+        };
+        if self.instance_depth >= MAX_INSTANCE_DEPTH {
+            return;
+        }
+        let alias = self.alias(*alias);
+        let pairs: Vec<(TypeId, TypeId)> = alias
+            .parameters
+            .iter()
+            .copied()
+            .zip(arguments.iter().copied())
+            .collect();
+        let value = alias.value;
+        self.instance_depth += 1;
+        let instance = self.substitute(value, &pairs);
+        self.instance_depth -= 1;
+        self.instances.insert(id, instance);
+    }
+
+    pub(crate) fn substitute(&mut self, id: TypeId, pairs: &[(TypeId, TypeId)]) -> TypeId {
+        if pairs.is_empty() {
+            return id;
+        }
+        match self.get(id).clone() {
+            TypeData::Parameter { .. } => pairs
+                .iter()
+                .find(|(parameter, _)| *parameter == id)
+                .map_or(id, |&(_, ty)| ty),
+            TypeData::Union(members) => {
+                let mut replaced = Vec::new();
+                for member in members {
+                    replaced.push(self.substitute(member, pairs));
+                }
+                self.union(&replaced)
+            }
+            TypeData::Function(function) => {
+                let parameters = self.substitute_list(&function.parameters, pairs);
+                let results = self.substitute_list(&function.results, pairs);
+                self.function(FunctionType {
+                    generics: function.generics,
+                    parameters,
+                    results,
+                })
+            }
+            TypeData::Table(table) => {
+                let mut fields = Vec::new();
+                for (name, ty) in table.fields {
+                    fields.push((name, self.substitute(ty, pairs)));
+                }
+                let indexer = table.indexer.map(|(key, value)| {
+                    (self.substitute(key, pairs), self.substitute(value, pairs))
+                });
+                self.table(TableType { fields, indexer })
+            }
+            TypeData::Named { alias, arguments } if !arguments.is_empty() => {
+                let mut replaced = Vec::new();
+                for argument in arguments {
+                    replaced.push(self.substitute(argument, pairs));
+                }
+                self.named(alias, replaced)
+            }
+            _ => id,
+        }
+    }
+
+    pub(crate) fn substitute_list(
+        &mut self,
+        list: &TypeList,
+        pairs: &[(TypeId, TypeId)],
+    ) -> TypeList {
+        let mut types = Vec::new();
+        for &ty in &list.types {
+            types.push(self.substitute(ty, pairs));
+        }
+        TypeList {
+            types,
+            rest: list.rest.map(|rest| self.substitute(rest, pairs)),
+        }
+    }
+
+    pub(crate) fn mentions(&self, id: TypeId, parameters: &[TypeId]) -> bool {
+        if parameters.is_empty() {
+            return false;
+        }
+        let in_list = |list: &TypeList| {
+            list.types
+                .iter()
+                .chain(&list.rest)
+                .any(|&ty| self.mentions(ty, parameters))
+        };
+        match self.get(id) {
+            TypeData::Parameter { .. } => parameters.contains(&id),
+            TypeData::Union(members) => members
+                .iter()
+                .any(|&member| self.mentions(member, parameters)),
+            TypeData::Function(function) => {
+                in_list(&function.parameters) || in_list(&function.results)
+            }
+            TypeData::Table(table) => {
+                let in_fields = table
+                    .fields
+                    .iter()
+                    .any(|&(_, ty)| self.mentions(ty, parameters));
+                let in_indexer = table.indexer.is_some_and(|(key, value)| {
+                    self.mentions(key, parameters) || self.mentions(value, parameters)
+                });
+                in_fields || in_indexer
+            }
+            TypeData::Named { arguments, .. } => arguments
+                .iter()
+                .any(|&argument| self.mentions(argument, parameters)),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn set_constraint(&mut self, parameter: TypeId, constraint: TypeId) {
+        self.constraints.insert(parameter, constraint);
+    }
+
+    pub(crate) fn constraint(&self, parameter: TypeId) -> Option<TypeId> {
+        self.constraints.get(&parameter).copied()
+    }
+
+    // Behind an alias; for a type parameter, its constraint.
+    pub(crate) fn bound(&self, id: TypeId) -> TypeId {
+        let id = self.expand(id);
+        match self.constraint(id) {
+            Some(constraint) if constraint != id => self.bound(constraint),
+            _ => id,
+        }
     }
 
     // A new type on every call.
@@ -233,12 +387,19 @@ impl TypeTable {
             name,
             parameters,
             value: TypeId::ERROR,
+            is_ready: false,
+            uses: Vec::new(),
         });
         id
     }
 
     pub(crate) fn set_alias_value(&mut self, alias: AliasId, value: TypeId) {
-        self.aliases[alias.0 as usize].value = value;
+        let entry = &mut self.aliases[alias.0 as usize];
+        entry.value = value;
+        entry.is_ready = true;
+        for id in entry.uses.clone() {
+            self.instantiate(id);
+        }
     }
 
     pub(crate) fn alias(&self, alias: AliasId) -> &Alias {
@@ -246,10 +407,16 @@ impl TypeTable {
     }
 
     pub(crate) fn expand(&self, mut id: TypeId) -> TypeId {
-        while let TypeData::Named { alias, arguments } = self.get(id)
-            && arguments.is_empty()
-        {
-            id = self.alias(*alias).value;
+        while let TypeData::Named { alias, arguments } = self.get(id) {
+            let behind = if arguments.is_empty() {
+                Some(self.alias(*alias).value)
+            } else {
+                self.instances.get(&id).copied()
+            };
+            match behind {
+                Some(behind) if behind != id => id = behind,
+                _ => break,
+            }
         }
         id
     }

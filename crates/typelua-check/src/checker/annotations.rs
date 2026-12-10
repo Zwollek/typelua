@@ -8,6 +8,7 @@ use typelua_syntax::ast::{
 
 use super::Checker;
 use crate::error::CheckErrorKind;
+use crate::relations::is_assignable;
 use crate::scope::TypeName;
 use crate::types::{AliasId, FunctionType, TableType, TypeData, TypeId, TypeList};
 
@@ -151,6 +152,7 @@ impl<'a> Checker<'a> {
             self.scopes.push();
             let parameters = self.types.alias(alias).parameters.clone();
             self.declare_parameters(generics, &parameters);
+            self.resolve_constraints(generics, &parameters);
             let value = self.resolve(value);
             self.scopes.pop();
             self.types.set_alias_value(alias, value);
@@ -272,6 +274,14 @@ impl<'a> Checker<'a> {
             Some(TypeName::Alias(alias)) => {
                 let expected = self.types.alias(alias).parameters.len();
                 if arguments.len() == expected {
+                    let parameters = self.types.alias(alias).parameters.clone();
+                    for (parameter, &argument) in parameters.into_iter().zip(&arguments) {
+                        if let Some(constraint) = self.types.constraint(parameter)
+                            && !is_assignable(&self.types, argument, constraint)
+                        {
+                            self.mismatch(whole, constraint, argument, None);
+                        }
+                    }
                     return self.types.named(alias, arguments);
                 }
                 (TypeId::ERROR, expected)
@@ -301,6 +311,7 @@ impl<'a> Checker<'a> {
         self.scopes.push();
         let generics = self.fresh_parameters(&function.generics);
         self.declare_parameters(&function.generics, &generics);
+        self.resolve_constraints(&function.generics, &generics);
         let parameters = TypeList {
             types: function
                 .parameters

@@ -6,7 +6,7 @@ use typelua_syntax::ast::{
 };
 
 use super::annotations::string_value;
-use super::functions::{Own, rest_of};
+use super::functions::{Own, Usage, rest_of};
 use super::narrow::{Path, unparenthesized};
 use super::{Checker, UNTYPED};
 use crate::error::CheckErrorKind;
@@ -32,7 +32,7 @@ fn distance(left: &str, right: &str) -> usize {
 
 impl<'a> Checker<'a> {
     pub(super) fn field_type(&mut self, ty: TypeId, name: &str) -> Option<TypeId> {
-        let expanded = self.types.expand(ty);
+        let expanded = self.types.bound(ty);
         match self.types.get(expanded) {
             TypeData::Any | TypeData::Error => Some(expanded),
             TypeData::Table(table) => table.field(name).or(match table.indexer {
@@ -55,7 +55,7 @@ impl<'a> Checker<'a> {
     }
 
     fn element_type(&mut self, ty: TypeId, key: TypeId) -> Option<TypeId> {
-        let expanded = self.types.expand(ty);
+        let expanded = self.types.bound(ty);
         match self.types.get(expanded) {
             TypeData::Any | TypeData::Error => Some(expanded),
             TypeData::Table(table) => match table.indexer {
@@ -75,7 +75,7 @@ impl<'a> Checker<'a> {
     }
 
     fn field_names(&self, ty: TypeId) -> Option<Vec<String>> {
-        match self.types.get(self.types.expand(ty)) {
+        match self.types.get(self.types.bound(ty)) {
             TypeData::Table(table) => {
                 Some(table.fields.iter().map(|(name, _)| name.clone()).collect())
             }
@@ -188,7 +188,7 @@ impl<'a> Checker<'a> {
         method: Name,
         arguments: &[Expression],
         span: Span,
-        is_used: bool,
+        usage: Usage,
     ) -> TypeList {
         let object_type = self.infer(object);
         let name = self.name(method.span);
@@ -198,7 +198,7 @@ impl<'a> Checker<'a> {
             return rest_of(TypeId::ERROR);
         };
         let receiver = Some((object_type, object.span));
-        self.call_type(callee, method.span, receiver, arguments, span, is_used)
+        self.call_type(callee, method.span, receiver, arguments, span, usage)
     }
 
     // Names give fields, the other entries give the indexer.
@@ -218,7 +218,7 @@ impl<'a> Checker<'a> {
                 TableFieldKind::Positional(value) => {
                     keys.push(TypeId::INTEGER);
                     let is_last = index + 1 == fields.len();
-                    if is_last && let Some(spread) = self.results_of(value) {
+                    if is_last && let Some(spread) = self.results_of(value, None) {
                         values.extend(spread.types);
                         values.extend(spread.rest);
                     } else {
@@ -275,7 +275,7 @@ impl<'a> Checker<'a> {
                 }
                 TableFieldKind::Positional(value) => {
                     let is_last = index + 1 == fields.len();
-                    if is_last && let Some(spread) = self.results_of(value) {
+                    if is_last && let Some(spread) = self.results_of(value, Some(element)) {
                         for ty in spread.types.into_iter().chain(spread.rest) {
                             if !is_assignable(&self.types, ty, element) {
                                 self.mismatch(value.span, element, ty, None);
