@@ -1,12 +1,14 @@
-//! Standard functions the checker knows by name.
+//! Standard functions that need more than their declared type.
 
+use typelua_syntax::Span;
 use typelua_syntax::ast::{Expression, ExpressionKind};
 
 use super::Checker;
 use super::annotations::string_value;
+use super::functions::{Usage, rest_of};
 use super::narrow::unparenthesized;
 use crate::error::CheckErrorKind;
-use crate::types::{TypeId, TypeList};
+use crate::types::{FunctionType, TableType, TypeId, TypeList};
 
 const TYPE_NAMES: [&str; 8] = [
     "nil", "boolean", "number", "string", "table", "function", "thread", "userdata",
@@ -16,22 +18,37 @@ const TYPE_NAMES: [&str; 8] = [
 pub(super) enum Builtin {
     Type,
     Assert,
-    Error,
+    Select,
+    Pcall,
+    Insert,
 }
 
 impl Checker<'_> {
     pub(super) fn builtin(&mut self, callee: &Expression) -> Option<Builtin> {
-        if callee.kind != ExpressionKind::Name {
-            return None;
-        }
-        let name = self.text(callee.span);
-        let builtin = match name {
-            b"type" => Builtin::Type,
-            b"assert" => Builtin::Assert,
-            b"error" => Builtin::Error,
+        let (name, builtin) = match &callee.kind {
+            ExpressionKind::Name => {
+                let name = self.text(callee.span);
+                let builtin = match name {
+                    b"type" => Builtin::Type,
+                    b"assert" => Builtin::Assert,
+                    b"select" => Builtin::Select,
+                    b"pcall" => Builtin::Pcall,
+                    _ => return None,
+                };
+                (name, builtin)
+            }
+            ExpressionKind::Field { object, name } => {
+                let is_insert = object.kind == ExpressionKind::Name
+                    && self.text(object.span) == b"table"
+                    && self.text(name.span) == b"insert";
+                if !is_insert {
+                    return None;
+                }
+                (self.text(object.span), Builtin::Insert)
+            }
             _ => return None,
         };
-        self.scopes.variable(name).is_none().then_some(builtin)
+        self.scopes.is_standard(name).then_some(builtin)
     }
 
     pub(super) fn check_type_name(&mut self, call: &Expression, name: &Expression) {
@@ -53,29 +70,86 @@ impl Checker<'_> {
         }
     }
 
-    pub(super) fn call_builtin(&mut self, builtin: Builtin, arguments: &[Expression]) -> TypeList {
-        let mut results = TypeList::default();
+    pub(super) fn call_builtin(
+        &mut self,
+        builtin: Builtin,
+        arguments: &[Expression],
+        span: Span,
+        usage: Usage,
+    ) -> Option<TypeList> {
         match builtin {
-            Builtin::Type => {
-                self.infer_all(arguments);
-                results.types.push(TypeId::STRING);
-            }
-            Builtin::Error => {
-                self.infer_all(arguments);
-                results.types.push(TypeId::NEVER);
-            }
+            Builtin::Type => None,
             // `x` is true after `assert(x)`.
             Builtin::Assert => {
-                if let Some((first, rest)) = arguments.split_first() {
-                    let condition = self.condition(first, None);
-                    self.apply(&condition.when_true);
-                    results.types.push(self.types.truthy(condition.ty));
-                    for argument in rest {
-                        results.types.push(self.infer(argument));
-                    }
+                let (first, rest) = arguments.split_first()?;
+                let condition = self.condition(first, None);
+                self.apply(&condition.when_true);
+                let mut results = TypeList::default();
+                results.types.push(self.types.truthy(condition.ty));
+                for argument in rest {
+                    results.types.push(self.infer(argument));
                 }
+                Some(results)
+            }
+            Builtin::Select => {
+                let (first, rest) = arguments.split_first()?;
+                let first = unparenthesized(first);
+                // `select("#", ...)`.
+                let counts = first.kind == ExpressionKind::String
+                    && string_value(self.text(first.span)) == "#";
+                if !counts {
+                    self.check(first, TypeId::INTEGER);
+                }
+                let values = self.infer_list(rest);
+                if counts {
+                    return Some(TypeList {
+                        types: vec![TypeId::INTEGER],
+                        rest: None,
+                    });
+                }
+                let all: Vec<TypeId> = values.types.into_iter().chain(values.rest).collect();
+                Some(rest_of(self.types.union(&all)))
+            }
+            // The rest goes to the called function.
+            Builtin::Pcall => {
+                let (first, rest) = arguments.split_first()?;
+                let callee = self.infer(first);
+                self.call_type(callee, first.span, None, rest, span, Usage::Value);
+                Some(TypeList {
+                    types: vec![TypeId::BOOLEAN],
+                    rest: Some(TypeId::ANY),
+                })
+            }
+            // `table.insert(list, position, value)`.
+            Builtin::Insert => {
+                let [list, _, _] = arguments else {
+                    return None;
+                };
+                let callee = self.insert_at();
+                Some(self.call_type(callee, list.span, None, arguments, span, usage))
             }
         }
-        results
+    }
+
+    // `<T>(list: {T}, position: integer, value: T) -> ()`.
+    fn insert_at(&mut self) -> TypeId {
+        if let Some(ty) = self.insert_at {
+            return ty;
+        }
+        let item = self.types.parameter("T".to_string());
+        let list = self.types.table(TableType {
+            fields: Vec::new(),
+            indexer: Some((TypeId::INTEGER, item)),
+        });
+        let ty = self.types.function(FunctionType {
+            generics: vec![item],
+            parameters: TypeList {
+                types: vec![list, TypeId::INTEGER, item],
+                rest: None,
+            },
+            results: TypeList::default(),
+        });
+        self.insert_at = Some(ty);
+        ty
     }
 }

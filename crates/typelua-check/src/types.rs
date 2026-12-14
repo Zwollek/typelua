@@ -114,6 +114,8 @@ pub(crate) struct Alias {
     uses: Vec<TypeId>,
 }
 
+const SHOWN_FIELDS: usize = 5;
+
 // Stops a type that grows forever, like `T<{A}>` inside `T<A>`.
 const MAX_INSTANCE_DEPTH: u32 = 32;
 
@@ -607,6 +609,10 @@ impl Displayed<'_> {
         for (index, (name, value)) in table.fields.iter().enumerate() {
             if index > 0 {
                 f.write_str(", ")?;
+            }
+            if index == SHOWN_FIELDS {
+                f.write_str("...")?;
+                break;
             }
             write!(f, "{name}: ")?;
             self.write(f, *value)?;

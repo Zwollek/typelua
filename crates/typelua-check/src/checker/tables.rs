@@ -49,7 +49,12 @@ impl<'a> Checker<'a> {
                 }
                 Some(self.types.union(&found))
             }
-            TypeData::String | TypeData::Literal(_) | TypeData::Named { .. } => Some(UNTYPED),
+            // `s:upper()` is `string.upper(s)`.
+            TypeData::String | TypeData::Literal(_) => {
+                let library = self.scopes.standard(b"string")?;
+                self.field_type(library, name)
+            }
+            TypeData::Named { .. } => Some(UNTYPED),
             _ => None,
         }
     }
@@ -69,7 +74,7 @@ impl<'a> Checker<'a> {
                 }
                 Some(self.types.union(&found))
             }
-            TypeData::String | TypeData::Literal(_) | TypeData::Named { .. } => Some(UNTYPED),
+            TypeData::Named { .. } => Some(UNTYPED),
             _ => None,
         }
     }
@@ -85,6 +90,9 @@ impl<'a> Checker<'a> {
                     names.extend(self.field_names(member)?);
                 }
                 Some(names)
+            }
+            TypeData::String | TypeData::Literal(_) => {
+                self.field_names(self.scopes.standard(b"string")?)
             }
             _ => None,
         }
@@ -112,7 +120,7 @@ impl<'a> Checker<'a> {
         };
         let similar = names
             .iter()
-            .filter(|name| distance(name, field) <= 2 && name.len() > 2)
+            .filter(|name| distance(name, field) < name.len().min(3))
             .min_by_key(|name| distance(name, field));
         match similar {
             Some(similar) => {
@@ -166,7 +174,12 @@ impl<'a> Checker<'a> {
         if let Some(ty) = self.element_type(object_type, key_type) {
             return Some(ty);
         }
-        if self.field_names(object_type).is_none() {
+        let bound = self.types.bound(object_type);
+        let is_string = matches!(
+            self.types.get(bound),
+            TypeData::String | TypeData::Literal(_)
+        );
+        if is_string || self.field_names(object_type).is_none() {
             self.not_indexable(object_type, object);
         } else if let Some(name) = name {
             self.unknown_field(object_type, &name, key.span, object, "");

@@ -147,6 +147,23 @@ impl<'a> Scopes<'a> {
         }
     }
 
+    pub(crate) fn standard(&self, name: &[u8]) -> Option<TypeId> {
+        let library = self.scopes.first()?;
+        let variable = library
+            .variables
+            .iter()
+            .find(|variable| variable.name == name);
+        variable.and_then(|variable| variable.ty)
+    }
+
+    pub(crate) fn is_standard(&self, name: &[u8]) -> bool {
+        let scope = self
+            .scopes
+            .iter()
+            .rposition(|scope| scope.variables.iter().any(|variable| variable.name == name));
+        scope == Some(0)
+    }
+
     pub(crate) fn is_in_block(&self, name: &[u8]) -> bool {
         self.scopes
             .last()

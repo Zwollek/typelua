@@ -516,7 +516,6 @@ fn an_undeclared_parameter_stays_quiet_in_the_body() {
 }
 
 #[test]
-fn standard_globals_and_global_star_names_are_any() {
-    passes("local n: number = math\nlocal s: string = print");
+fn global_star_names_are_any() {
     passes("global *\nlocal n: number = anything\nanything = 'a'");
 }

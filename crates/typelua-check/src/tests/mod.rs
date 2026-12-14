@@ -4,6 +4,7 @@ mod generics;
 mod names;
 mod narrowing;
 mod operators;
+mod stdlib;
 mod tables;
 
 use crate::{CheckError, CheckErrorKind, check};

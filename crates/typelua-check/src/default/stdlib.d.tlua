@@ -1,0 +1,149 @@
+-- Lua 5.4 and 5.5 standard library.
+
+global _G: { [string]: any }
+global _ENV: any
+global _VERSION: string
+global arg: {string}
+
+global assert: <T>(value: T?, ...any) -> T
+global collectgarbage: (option: string?, argument: any) -> any
+global dofile: (name: string?) -> (...any)
+global error: (message: any, level: integer?) -> never
+global getmetatable: (object: any) -> any
+global ipairs: <T>(list: {T}) -> ((list: {T}, index: integer) -> (integer?, T), {T}, integer)
+global load: (chunk: string | (() -> string?), name: string?, mode: string?, env: any) -> (((...any) -> (...any))?, string?)
+global loadfile: (name: string?, mode: string?, env: any) -> (((...any) -> (...any))?, string?)
+global next: <K, V>(table: { [K]: V }, key: K?) -> (K?, V)
+global pairs: <K, V>(table: { [K]: V }) -> ((table: { [K]: V }, key: K?) -> (K?, V), { [K]: V }, nil)
+global pcall: (f: (...any) -> (...any), ...any) -> (boolean, ...any)
+global print: (...any) -> ()
+global rawequal: (left: any, right: any) -> boolean
+global rawget: (table: any, key: any) -> any
+global rawlen: (value: any) -> integer
+global rawset: <T>(table: T, key: any, value: any) -> T
+global require: (name: string) -> any
+global select: (index: integer | string, ...any) -> (...any)
+global setmetatable: <T>(table: T, metatable: any) -> T
+global tonumber: (value: any, base: integer?) -> number?
+global tostring: (value: any) -> string
+global type: (value: any) -> string
+global warn: (message: string, ...string) -> ()
+global xpcall: (f: (...any) -> (...any), handler: (message: any) -> (...any), ...any) -> (boolean, ...any)
+
+global coroutine: {
+  close: (co: any) -> (boolean, any),
+  create: (f: (...any) -> (...any)) -> any,
+  isyieldable: (co: any) -> boolean,
+  resume: (co: any, ...any) -> (boolean, ...any),
+  running: () -> (any, boolean),
+  status: (co: any) -> string,
+  wrap: (f: (...any) -> (...any)) -> ((...any) -> (...any)),
+  yield: (...any) -> (...any),
+}
+
+global debug: any
+
+global io: {
+  close: (file: any) -> (...any),
+  flush: () -> (),
+  input: (file: any) -> any,
+  lines: (name: string?, ...any) -> (() -> (...any)),
+  open: (name: string, mode: string?) -> (any, string?, integer?),
+  output: (file: any) -> any,
+  popen: (program: string, mode: string?) -> (any, string?),
+  read: (...any) -> (...any),
+  stderr: any,
+  stdin: any,
+  stdout: any,
+  tmpfile: () -> any,
+  type: (value: any) -> string?,
+  write: (...string | number) -> any,
+}
+
+global math: {
+  abs: <T: number>(x: T) -> T,
+  acos: (x: number) -> number,
+  asin: (x: number) -> number,
+  atan: (y: number, x: number?) -> number,
+  ceil: (x: number) -> integer,
+  cos: (x: number) -> number,
+  deg: (x: number) -> number,
+  exp: (x: number) -> number,
+  floor: (x: number) -> integer,
+  fmod: (x: number, y: number) -> number,
+  frexp: (x: number) -> (number, integer),
+  huge: number,
+  ldexp: (m: number, e: integer) -> number,
+  log: (x: number, base: number?) -> number,
+  max: <T: number>(x: T, ...T) -> T,
+  maxinteger: integer,
+  min: <T: number>(x: T, ...T) -> T,
+  mininteger: integer,
+  modf: (x: number) -> (number, number),
+  pi: number,
+  rad: (x: number) -> number,
+  random: (m: integer?, n: integer?) -> number,
+  randomseed: (x: integer?, y: integer?) -> (),
+  sin: (x: number) -> number,
+  sqrt: (x: number) -> number,
+  tan: (x: number) -> number,
+  tointeger: (x: any) -> integer?,
+  type: (x: any) -> string?,
+  ult: (m: integer, n: integer) -> boolean,
+}
+
+global os: {
+  clock: () -> number,
+  date: (format: string?, time: integer?) -> any,
+  difftime: (later: integer, earlier: integer) -> number,
+  execute: (command: string?) -> (...any),
+  exit: (code: (boolean | integer)?, close: boolean?) -> never,
+  getenv: (name: string) -> string?,
+  remove: (name: string) -> (boolean?, string?, integer?),
+  rename: (old: string, new: string) -> (boolean?, string?, integer?),
+  setlocale: (locale: string?, category: string?) -> string?,
+  time: (date: { [string]: any }?) -> integer,
+  tmpname: () -> string,
+}
+
+global package: any
+
+global string: {
+  byte: (s: string, i: integer?, j: integer?) -> (...integer),
+  char: (...integer) -> string,
+  dump: (f: (...any) -> (...any), strip: boolean?) -> string,
+  find: (s: string, pattern: string, init: integer?, plain: boolean?) -> (integer?, integer?, ...string),
+  format: (format: string, ...any) -> string,
+  gmatch: (s: string, pattern: string, init: integer?) -> (() -> (...string)),
+  gsub: (s: string, pattern: string, replacement: any, n: integer?) -> (string, integer),
+  len: (s: string) -> integer,
+  lower: (s: string) -> string,
+  match: (s: string, pattern: string, init: integer?) -> (...string?),
+  pack: (format: string, ...any) -> string,
+  packsize: (format: string) -> integer,
+  rep: (s: string, n: integer, separator: string?) -> string,
+  reverse: (s: string) -> string,
+  sub: (s: string, i: integer, j: integer?) -> string,
+  unpack: (format: string, s: string, position: integer?) -> (...any),
+  upper: (s: string) -> string,
+}
+
+global table: {
+  concat: (list: {string | number}, separator: string?, i: integer?, j: integer?) -> string,
+  create: <T>(nseq: integer, nrec: integer?) -> T,
+  insert: <T>(list: {T}, value: T) -> (),
+  move: <T>(from: {T}, first: integer, last: integer, target: integer, to: {T}?) -> {T},
+  pack: <T>(...T) -> { n: integer, [integer]: T },
+  remove: <T>(list: {T}, position: integer?) -> T?,
+  sort: <T>(list: {T}, before: ((left: T, right: T) -> boolean)?) -> (),
+  unpack: <T>(list: {T}, i: integer?, j: integer?) -> (...T),
+}
+
+global utf8: {
+  char: (...integer) -> string,
+  charpattern: string,
+  codepoint: (s: string, i: integer?, j: integer?, lax: boolean?) -> (...integer),
+  codes: (s: string, lax: boolean?) -> ((s: string, position: integer) -> (integer?, integer), string, integer),
+  len: (s: string, i: integer?, j: integer?, lax: boolean?) -> (integer?, integer?),
+  offset: (s: string, n: integer, i: integer?) -> (integer?, integer?),
+}

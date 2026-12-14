@@ -1,0 +1,12 @@
+local words: {string} = { "a", "b" }
+
+table.insert(words, 5)
+local joined: integer = table.concat(words, ", ")
+local size = ("abc"):length()
+local half: integer = tonumber("5")
+
+for index, word in ipairs({ a = 1 }) do
+  print(index, word)
+end
+
+print(math.pie, joined, size, half)

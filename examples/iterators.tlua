@@ -1,0 +1,30 @@
+local function sorted_keys(counts: { [string]: integer }): {string}
+  local keys = {}
+  for key in pairs(counts) do
+    table.insert(keys, key)
+  end
+  table.sort(keys, function(a, b) return counts[a] > counts[b] end)
+  return keys
+end
+
+local function range(limit: integer): () -> integer?
+  local i = 0
+  return function()
+    i = i + 1
+    if i <= limit then
+      return i
+    end
+    return nil
+  end
+end
+
+local counts: { [string]: integer } = { the = 3, fox = 1, dog = 2 }
+for index, word in ipairs(sorted_keys(counts)) do
+  print(index, word, counts[word])
+end
+
+local total = 0
+for i in range(3) do
+  total = total + i
+end
+print(total)

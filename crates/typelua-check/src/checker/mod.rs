@@ -10,54 +10,16 @@ mod operators;
 mod statements;
 mod tables;
 
-use typelua_syntax::Span;
+use typelua_syntax::{Span, lex, parse};
 
 use self::functions::FunctionState;
 use crate::error::{CheckError, CheckErrorKind};
 use crate::scope::Scopes;
 use crate::types::{TypeId, TypeTable};
 
-const STANDARD_GLOBALS: &[&str] = &[
-    "_ENV",
-    "_G",
-    "_VERSION",
-    "arg",
-    "assert",
-    "collectgarbage",
-    "coroutine",
-    "debug",
-    "dofile",
-    "error",
-    "getmetatable",
-    "io",
-    "ipairs",
-    "load",
-    "loadfile",
-    "math",
-    "next",
-    "os",
-    "package",
-    "pairs",
-    "pcall",
-    "print",
-    "rawequal",
-    "rawget",
-    "rawlen",
-    "rawset",
-    "require",
-    "select",
-    "setmetatable",
-    "string",
-    "table",
-    "tonumber",
-    "tostring",
-    "type",
-    "utf8",
-    "warn",
-    "xpcall",
-];
+const STANDARD_LIBRARY: &str = include_str!("../default/stdlib.d.tlua");
 
-// Loop variables and string methods are not typed yet; this fits everything.
+// A generic alias that is not ready yet.
 const UNTYPED: TypeId = TypeId::ERROR;
 
 pub(crate) struct Checker<'a> {
@@ -70,13 +32,14 @@ pub(crate) struct Checker<'a> {
     assigned: Vec<&'a [u8]>,
     assigned_roots: Vec<&'a [u8]>,
     shared: usize,
+    insert_at: Option<TypeId>,
     errors: Vec<CheckError>,
 }
 
 impl<'a> Checker<'a> {
     pub(crate) fn new(source: &'a [u8]) -> Self {
-        Self {
-            source,
+        let mut checker = Self {
+            source: STANDARD_LIBRARY.as_bytes(),
             types: TypeTable::new(),
             scopes: Scopes::default(),
             functions: vec![FunctionState::chunk()],
@@ -85,8 +48,16 @@ impl<'a> Checker<'a> {
             assigned: Vec::new(),
             assigned_roots: Vec::new(),
             shared: 0,
+            insert_at: None,
             errors: Vec::new(),
-        }
+        };
+        // The outermost scope is the standard library.
+        let lexed = lex(STANDARD_LIBRARY);
+        let library = parse(&lexed.tokens, STANDARD_LIBRARY);
+        checker.scopes.push();
+        checker.statements(&library.chunk.block);
+        checker.source = source;
+        checker
     }
 
     pub(crate) fn into_errors(self) -> Vec<CheckError> {
@@ -122,13 +93,7 @@ impl<'a> Checker<'a> {
     }
 
     // `Some(is_const)` under `global *`.
-    fn undeclared_global(&self, name: &[u8]) -> Option<bool> {
-        if let Some(is_const) = self.scopes.global_star() {
-            return Some(is_const);
-        }
-        let is_standard = STANDARD_GLOBALS
-            .iter()
-            .any(|global| global.as_bytes() == name);
-        is_standard.then_some(false)
+    fn undeclared_global(&self) -> Option<bool> {
+        self.scopes.global_star()
     }
 }

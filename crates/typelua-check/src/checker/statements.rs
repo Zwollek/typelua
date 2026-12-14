@@ -6,13 +6,13 @@ use typelua_syntax::ast::{
     StatementKind,
 };
 
-use super::functions::{Own, Usage};
+use super::Checker;
+use super::functions::{Own, Usage, rest_of};
 use super::narrow::{Assignments, Flow, Path, assigned_names, unparenthesized};
-use super::{Checker, UNTYPED};
 use crate::error::CheckErrorKind;
 use crate::relations::is_assignable;
 use crate::scope::{Known, Variable};
-use crate::types::TypeId;
+use crate::types::{TypeData, TypeId, TypeList};
 
 #[derive(Clone, Copy)]
 enum Source<'e> {
@@ -323,6 +323,8 @@ impl<'a> Checker<'a> {
     fn target(&mut self, target: Span) -> (Option<TypeId>, bool) {
         let name = self.text(target);
         let is_outer = self.scopes.is_outer(name);
+        // `global <const> *` also covers the standard library.
+        let is_frozen = self.scopes.is_standard(name) && self.scopes.global_star() == Some(true);
         let (is_const, ty, is_inferred) = match self.scopes.variable(name) {
             Some(variable) => {
                 // Assigned by an inner function, which can run at any time.
@@ -330,7 +332,8 @@ impl<'a> Checker<'a> {
                     variable.is_shared = true;
                     self.shared += 1;
                 }
-                (variable.is_const, variable.ty, variable.is_inferred)
+                let is_const = variable.is_const || is_frozen;
+                (is_const, variable.ty, variable.is_inferred)
             }
             None => (self.assignable_global(target), Some(TypeId::ANY), false),
         };
@@ -374,7 +377,7 @@ impl<'a> Checker<'a> {
     }
 
     fn assignable_global(&mut self, target: Span) -> bool {
-        match self.undeclared_global(self.text(target)) {
+        match self.undeclared_global() {
             Some(is_const) => is_const,
             None => {
                 self.error(CheckErrorKind::UndefinedVariable(self.name(target)), target);
@@ -509,14 +512,17 @@ impl<'a> Checker<'a> {
                 values,
                 body,
             } => {
-                for value in values {
-                    self.infer(value);
-                }
+                let results = self.iterator_results(values);
                 let before = self.enter_loop(body);
                 self.enter(body);
-                // Only the first one is read-only.
                 for (index, variable) in variables.iter().enumerate() {
-                    self.declare(variable.span, index == 0, UNTYPED);
+                    let mut ty = results.at(index);
+                    // The loop ends when the first value is `nil`.
+                    if index == 0 {
+                        ty = self.types.without_nil(ty);
+                    }
+                    // Only the first one is read-only.
+                    self.declare(variable.span, index == 0, ty);
                 }
                 self.statements(body);
                 self.leave();
@@ -548,6 +554,29 @@ impl<'a> Checker<'a> {
             | StatementKind::Error => {}
         }
         Flow::Next
+    }
+
+    fn iterator_results(&mut self, values: &[Expression]) -> TypeList {
+        let list = self.infer_list(values);
+        let iterator = list.at(0);
+        let span = values.first().map_or(Span::new(0, 0), |value| value.span);
+        match self.types.get(self.types.bound(iterator)) {
+            TypeData::Function(function) => {
+                let function = function.clone();
+                // The iterator is called with the state and the control value.
+                let mut given = Vec::new();
+                for index in 1..3 {
+                    let span = values.get(index).map_or(span, |value| value.span);
+                    given.push((list.at(index), span));
+                }
+                self.results_for(&function, &given)
+            }
+            TypeData::Any | TypeData::Error => rest_of(iterator),
+            _ => {
+                self.error(CheckErrorKind::NotCallable(self.display(iterator)), span);
+                rest_of(TypeId::ERROR)
+            }
+        }
     }
 
     // The body can run again, or not at all.

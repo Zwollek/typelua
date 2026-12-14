@@ -1,0 +1,14 @@
+local function count_words(text: string): { [string]: integer }
+  local counts: { [string]: integer } = {}
+  for word in text:gmatch("%a+") do
+    local key = word:lower()
+    counts[key] = (counts[key] or 0) + 1
+  end
+  return counts
+end
+
+local title = "hello"
+local counts = count_words("the quick brown fox jumps over the lazy dog")
+
+print(title:sub(1, 1):upper() .. title:sub(2), ("-"):rep(#title))
+print(string.format("%-8s %d", "the", counts.the))

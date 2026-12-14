@@ -26,7 +26,7 @@ fn each_type_parameter_is_found_on_its_own() {
 fn a_type_parameter_is_found_inside_a_type() {
     let source = "local function first<T>(xs: {T}): T? return xs[1] end\nlocal function keys<K, V>(m: { [K]: V }): {K} return {} end\n";
     assert_eq!(type_after(source, "first({ 1.5, 2 })"), "number?");
-    assert_eq!(type_after(source, "keys({ a = true })"), "{unknown}");
+    assert_eq!(type_after(source, "keys({ a = true })"), "{string}");
     assert_eq!(
         found(&format!(
             "{source}local function f(m: {{ [string]: integer }}) local p: never = keys(m) end"

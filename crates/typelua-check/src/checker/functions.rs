@@ -307,8 +307,10 @@ impl Checker<'_> {
         span: Span,
         usage: Usage,
     ) -> TypeList {
-        if let Some(builtin) = self.builtin(callee) {
-            return self.call_builtin(builtin, arguments);
+        if let Some(builtin) = self.builtin(callee)
+            && let Some(results) = self.call_builtin(builtin, arguments, span, usage)
+        {
+            return results;
         }
         let callee_type = self.infer(callee);
         self.call_type(callee_type, callee.span, None, arguments, span, usage)

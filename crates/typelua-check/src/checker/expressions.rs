@@ -80,7 +80,7 @@ impl Checker<'_> {
     pub(super) fn read(&mut self, name: Span) -> TypeId {
         let text = self.text(name);
         let Some(variable) = self.scopes.variable(text) else {
-            if self.undeclared_global(text).is_some() {
+            if self.undeclared_global().is_some() {
                 return TypeId::ANY;
             }
             self.error(CheckErrorKind::UndefinedVariable(self.name(name)), name);

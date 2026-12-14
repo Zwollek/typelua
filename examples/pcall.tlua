@@ -1,0 +1,8 @@
+local function parse(text: string): number
+  return tonumber(text) or error("not a number: " .. text)
+end
+
+local ok, result = pcall(parse, "12")
+if ok then
+  print(result)
+end

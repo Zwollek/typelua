@@ -1,0 +1,16 @@
+local file, message = io.open("data.txt", "r")
+if not file then
+  error("cannot open: " .. tostring(message))
+end
+
+local lines = {}
+for line in file:lines() do
+  lines[#lines + 1] = line
+end
+file:close()
+
+local port = tonumber(os.getenv("PORT") or "8080")
+if port then
+  print("listening on " .. port + 1)
+end
+print(#lines, table.concat(lines, "\n"))

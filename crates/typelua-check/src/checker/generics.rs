@@ -11,7 +11,6 @@ use crate::types::{FunctionType, TypeData, TypeId, TypeList};
 struct Candidate {
     parameter: TypeId,
     ty: TypeId,
-    span: Span,
 }
 
 struct Given {
@@ -129,7 +128,7 @@ impl Checker<'_> {
             && let Some(&result) = function.results.types.first()
         {
             let mut from_place = Vec::new();
-            self.collect(result, expected, span, generics, &mut from_place);
+            self.collect(result, expected, generics, &mut from_place);
             for candidate in from_place {
                 let is_open = !inference
                     .candidates
@@ -141,36 +140,49 @@ impl Checker<'_> {
             }
         }
 
+        let has_failed = inference.has_failed;
+        let chosen = self.settle(generics, inference);
+        self.check_count(count, is_open, first_extra, &parameters, "argument", span);
+        if has_failed {
+            return rest_of(TypeId::ERROR);
+        }
+        self.types.substitute_list(&function.results, &chosen)
+    }
+
+    pub(super) fn results_for(
+        &mut self,
+        function: &FunctionType,
+        given: &[(TypeId, Span)],
+    ) -> TypeList {
+        let generics = &function.generics;
+        let mut inference = Inference::default();
+        for (index, &(found, span)) in given.iter().enumerate() {
+            let Some(wanted) = function.parameters.get(index) else {
+                break;
+            };
+            self.give(&mut inference, generics, wanted, found, span);
+            if inference.has_failed {
+                return rest_of(TypeId::ERROR);
+            }
+        }
+        let chosen = self.settle(generics, inference);
+        self.types.substitute_list(&function.results, &chosen)
+    }
+
+    fn settle(&mut self, generics: &[TypeId], inference: Inference) -> Vec<(TypeId, TypeId)> {
         let open = if inference.has_failed {
             TypeId::ERROR
         } else {
             TypeId::UNKNOWN
         };
         let chosen = self.chosen(generics, &inference.candidates, Some(open));
-        for &(parameter, ty) in &chosen {
-            let Some(constraint) = self.types.constraint(parameter) else {
-                continue;
-            };
-            if !is_assignable(&self.types, ty, constraint) {
-                let first = inference
-                    .candidates
-                    .iter()
-                    .find(|candidate| candidate.parameter == parameter);
-                let span = first.map_or(span, |candidate| candidate.span);
-                self.mismatch(span, constraint, ty, None);
-            }
-        }
         for given in inference.given {
             let wanted = self.types.substitute(given.wanted, &chosen);
             if !is_assignable(&self.types, given.found, wanted) {
                 self.mismatch(given.span, wanted, given.found, None);
             }
         }
-        self.check_count(count, is_open, first_extra, &parameters, "argument", span);
-        if inference.has_failed {
-            return rest_of(TypeId::ERROR);
-        }
-        self.types.substitute_list(&function.results, &chosen)
+        chosen
     }
 
     fn give(
@@ -189,7 +201,7 @@ impl Checker<'_> {
             inference.has_failed = true;
             return;
         }
-        self.collect(wanted, found, span, generics, &mut inference.candidates);
+        self.collect(wanted, found, generics, &mut inference.candidates);
         inference.given.push(Given {
             wanted,
             found,
@@ -220,9 +232,13 @@ impl Checker<'_> {
                     .all(|&other| is_assignable(&self.types, other, candidate))
             });
             let constraint = self.types.constraint(parameter);
-            let ty = widest
-                .or(own.first().copied())
-                .or(open.map(|open| constraint.unwrap_or(open)));
+            let ty = match (widest.or(own.first().copied()), constraint) {
+                (Some(ty), Some(constraint)) if !is_assignable(&self.types, ty, constraint) => {
+                    Some(constraint)
+                }
+                (Some(ty), _) => Some(ty),
+                (None, _) => open.map(|open| constraint.unwrap_or(open)),
+            };
             chosen.extend(ty.map(|ty| (parameter, ty)));
         }
         chosen
@@ -232,7 +248,6 @@ impl Checker<'_> {
         &mut self,
         wanted: TypeId,
         found: TypeId,
-        span: Span,
         generics: &[TypeId],
         candidates: &mut Vec<Candidate>,
     ) {
@@ -243,7 +258,6 @@ impl Checker<'_> {
             TypeData::Parameter { .. } => candidates.push(Candidate {
                 parameter: wanted,
                 ty: self.types.widen(found),
-                span,
             }),
             TypeData::Union(members) => {
                 // `nil` given to `T?` is not `T`.
@@ -254,7 +268,7 @@ impl Checker<'_> {
                     return;
                 };
                 if let Some(rest) = self.without(found, &fixed) {
-                    self.collect(open, rest, span, generics, candidates);
+                    self.collect(open, rest, generics, candidates);
                 }
             }
             TypeData::Named { alias, arguments } => {
@@ -268,13 +282,13 @@ impl Checker<'_> {
                 match same {
                     Some(given) => {
                         for (wanted, found) in arguments.into_iter().zip(given) {
-                            self.collect(wanted, found, span, generics, candidates);
+                            self.collect(wanted, found, generics, candidates);
                         }
                     }
                     None => {
                         let behind = self.types.expand(wanted);
                         if behind != wanted {
-                            self.collect(behind, found, span, generics, candidates);
+                            self.collect(behind, found, generics, candidates);
                         }
                     }
                 }
@@ -286,12 +300,25 @@ impl Checker<'_> {
                 };
                 for (name, wanted) in wanted.fields {
                     if let Some(found) = found.field(&name) {
-                        self.collect(wanted, found, span, generics, candidates);
+                        self.collect(wanted, found, generics, candidates);
                     }
                 }
-                if let (Some(wanted), Some(found)) = (wanted.indexer, found.indexer) {
-                    self.collect(wanted.0, found.0, span, generics, candidates);
-                    self.collect(wanted.1, found.1, span, generics, candidates);
+                let Some((wanted_key, wanted_value)) = wanted.indexer else {
+                    return;
+                };
+                match found.indexer {
+                    Some((key, value)) => {
+                        self.collect(wanted_key, key, generics, candidates);
+                        self.collect(wanted_value, value, generics, candidates);
+                    }
+                    // `{ a = 1 }` for `{ [K]: V }`.
+                    None if !found.fields.is_empty() => {
+                        let values: Vec<TypeId> = found.fields.iter().map(|&(_, ty)| ty).collect();
+                        let value = self.types.union(&values);
+                        self.collect(wanted_key, TypeId::STRING, generics, candidates);
+                        self.collect(wanted_value, value, generics, candidates);
+                    }
+                    None => {}
                 }
             }
             TypeData::Function(wanted) => {
@@ -306,11 +333,11 @@ impl Checker<'_> {
                 for (wanted, found) in lists {
                     for (index, &wanted) in wanted.types.iter().enumerate() {
                         if let Some(found) = found.get(index) {
-                            self.collect(wanted, found, span, generics, candidates);
+                            self.collect(wanted, found, generics, candidates);
                         }
                     }
                     if let (Some(wanted), Some(found)) = (wanted.rest, found.rest) {
-                        self.collect(wanted, found, span, generics, candidates);
+                        self.collect(wanted, found, generics, candidates);
                     }
                 }
             }
