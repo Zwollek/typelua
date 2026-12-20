@@ -1,0 +1,16 @@
+export type Point = { x: number, y: number }
+
+type Geometry = { origin: Point }
+
+local M: Geometry = { origin = { x = 0, y = 0 } }
+
+function M.point(x: number, y: number): Point
+  return { x = x, y = y }
+end
+
+function M.distance(a: Point, b: Point): number
+  local dx, dy = a.x - b.x, a.y - b.y
+  return math.sqrt(dx * dx + dy * dy)
+end
+
+return M

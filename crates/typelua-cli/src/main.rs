@@ -1,6 +1,8 @@
 mod line_index;
+mod loader;
 mod render;
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -9,13 +11,17 @@ use std::process::ExitCode;
 use clap::error::ErrorKind;
 use clap::{ColorChoice, CommandFactory, Parser, Subcommand};
 
+use typelua_compiler::{Compiler, Diagnostic};
+
 use line_index::LineIndex;
+use loader::FileLoader;
 
 const EXAMPLES: &str = "\
 Examples:
   typelua check src/*.tlua
   typelua build main.tlua
-  typelua build main.tlua -o -";
+  typelua build main.tlua -o -
+  typelua check main.tlua --path lib";
 
 const MAX_ERRORS: usize = 100;
 
@@ -31,6 +37,10 @@ const MAX_ERRORS: usize = 100;
 struct Cli {
     #[arg(long, value_enum, value_name = "WHEN", default_value_t = ColorChoice::Auto, global = true)]
     color: ColorChoice,
+
+    /// Look for required modules in DIR too
+    #[arg(long = "path", value_name = "DIR", global = true)]
+    paths: Vec<PathBuf>,
 
     #[command(subcommand)]
     command: Command,
@@ -59,11 +69,15 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     color_choice(cli.color).write_global();
 
+    let mut session = Session {
+        compiler: Compiler::new(Box::new(FileLoader::new(&cli.paths))),
+        reported: HashSet::new(),
+    };
     let mut ok = true;
     match cli.command {
         Command::Check { files } => {
             for path in &files {
-                ok &= compile_file(path).is_some();
+                ok &= session.compile_file(path).is_some();
             }
         }
         Command::Build { files, output } => {
@@ -76,7 +90,7 @@ fn main() -> ExitCode {
                     .exit();
             }
             for path in &files {
-                ok &= build(path, output.as_deref());
+                ok &= build(&mut session, path, output.as_deref());
             }
         }
     }
@@ -88,8 +102,8 @@ fn main() -> ExitCode {
     }
 }
 
-fn build(path: &Path, output: Option<&Path>) -> bool {
-    let Some(lua) = compile_file(path) else {
+fn build(session: &mut Session, path: &Path, output: Option<&Path>) -> bool {
+    let Some(lua) = session.compile_file(path) else {
         return false;
     };
 
@@ -122,37 +136,61 @@ fn build(path: &Path, output: Option<&Path>) -> bool {
     }
 }
 
-// Reads and compiles one file, printing its errors.
-fn compile_file(path: &Path) -> Option<String> {
-    let name = if is_stdin(path) {
-        "<stdin>".to_owned()
-    } else {
-        path.display().to_string()
-    };
-    let source = match read(path) {
-        Ok(source) => source,
-        Err(error) => {
-            report(&format!("can't read `{name}`: {error}"));
-            return None;
+struct Session {
+    compiler: Compiler,
+    reported: HashSet<String>,
+}
+
+impl Session {
+    // Reads and compiles one file, printing its errors.
+    fn compile_file(&mut self, path: &Path) -> Option<String> {
+        let name = if is_stdin(path) {
+            "<stdin>".to_owned()
+        } else {
+            loader::plain(path).display().to_string()
+        };
+        let source = match read(path) {
+            Ok(source) => source,
+            Err(error) => {
+                report(&format!("can't read `{name}`: {error}"));
+                return None;
+            }
+        };
+
+        let result = self.compiler.compile(&source, &name);
+        for file in self.compiler.take_module_errors() {
+            self.print(&file.path, &file.source, &file.diagnostics);
         }
-    };
-
-    let diagnostics = match typelua_compiler::compile(&source) {
-        Ok(lua) => return Some(lua),
-        Err(diagnostics) => diagnostics,
-    };
-
-    let index = LineIndex::new(&source);
-    for d in diagnostics.iter().take(MAX_ERRORS) {
-        anstream::eprintln!("{}", render::diagnostic(&name, &source, &index, d));
+        match result {
+            Ok(lua) => Some(lua),
+            Err(diagnostics) if diagnostics.is_empty() => {
+                report(&format!(
+                    "could not compile `{name}` (errors in required modules)"
+                ));
+                None
+            }
+            Err(diagnostics) => {
+                self.print(&name, &source, &diagnostics);
+                None
+            }
+        }
     }
-    let count = match diagnostics.len() {
-        1 => "1 error".to_owned(),
-        n if n > MAX_ERRORS => format!("{n} errors, {} not shown", n - MAX_ERRORS),
-        n => format!("{n} errors"),
-    };
-    report(&format!("could not compile `{name}` ({count})"));
-    None
+
+    fn print(&mut self, name: &str, source: &str, diagnostics: &[Diagnostic]) {
+        if !self.reported.insert(name.to_owned()) {
+            return;
+        }
+        let index = LineIndex::new(source);
+        for d in diagnostics.iter().take(MAX_ERRORS) {
+            anstream::eprintln!("{}", render::diagnostic(name, source, &index, d));
+        }
+        let count = match diagnostics.len() {
+            1 => "1 error".to_owned(),
+            n if n > MAX_ERRORS => format!("{n} errors, {} not shown", n - MAX_ERRORS),
+            n => format!("{n} errors"),
+        };
+        report(&format!("could not compile `{name}` ({count})"));
+    }
 }
 
 fn read(path: &Path) -> io::Result<String> {

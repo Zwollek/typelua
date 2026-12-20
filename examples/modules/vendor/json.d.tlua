@@ -1,0 +1,8 @@
+export type Value = string | number | boolean | { [string]: any } | {any}
+
+local json: {
+  encode: (value: Value) -> string,
+  decode: (text: string) -> Value?,
+}
+
+return json

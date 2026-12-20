@@ -1,0 +1,23 @@
+-- typelua check main.tlua --path examples/modules
+
+local geometry = require("geometry")
+local json = require("vendor.json")
+local socket = require("socket") as { gettime: () -> number }
+
+type Path = { name: string, points: {geometry.Point} }
+
+local function length(path: Path): number
+  local total = 0.0
+  for i = 2, #path.points do
+    total = total + geometry.distance(path.points[i - 1], path.points[i])
+  end
+  return total
+end
+
+local path: Path = {
+  name = "walk",
+  points = { geometry.origin, geometry.point(3, 4), geometry.point(3, 10) },
+}
+
+print(path.name, length(path), socket.gettime())
+print(json.encode({ name = path.name, length = length(path) }))
