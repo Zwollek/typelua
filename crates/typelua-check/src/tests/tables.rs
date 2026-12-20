@@ -529,8 +529,8 @@ fn a_function_of_a_module_can_call_itself() {
 }
 
 #[test]
-fn a_class_is_written_with_casts() {
-    let source = "type Point = { x: number, y: number, __index: Point }\nlocal Point = {} as Point\nPoint.__index = Point\nfunction Point.new(x: number, y: number): Point\n  local self = setmetatable({}, Point) as Point\n  self.x, self.y = x, y\n  return self\nend\nfunction Point:move(dx: number, dy: number)\n  self.x = self.x + dx\n  self.y = self.y + dy\nend\nlocal p = Point.new(1, 2)\np:move(1, 1)\nlocal x: number = p.x";
+fn a_class_is_a_table_with_index_set_to_itself() {
+    let source = "type Point = { x: number, y: number, __index: Point }\nlocal Point = {} as Point\nPoint.__index = Point\nfunction Point.new(x: number, y: number): Point\n  local self = setmetatable({}, Point)\n  self.x, self.y = x, y\n  return self\nend\nfunction Point:move(dx: number, dy: number)\n  self.x = self.x + dx\n  self.y = self.y + dy\nend\nlocal p = Point.new(1, 2)\np:move(1, 1)\nlocal x: number = p.x";
     passes(source);
     assert_eq!(
         errors(&format!("{source}\np:move('a', 1)\np:jump()")),
@@ -664,6 +664,37 @@ fn a_float_assigned_to_an_integer_field_gets_help() {
 fn a_misspelled_field_is_not_also_missing() {
     let source = format!("{POINT}local p: Point = {{ x = 1, yy = 2 }}");
     assert_eq!(errors(&source), ["yy: no field `yy` in `Point`"]);
+}
+
+const CLASS: &str = "type Point = { x: number, y: number, __index: Point }\nlocal Point = {} as Point\nPoint.__index = Point\n";
+
+#[test]
+fn setmetatable_with_a_class_gives_the_class() {
+    assert_eq!(type_after(CLASS, "setmetatable({}, Point)"), "Point");
+    assert_eq!(
+        type_after(
+            &format!("{CLASS}local o = {{}}\nsetmetatable(o, Point)"),
+            "o"
+        ),
+        "Point"
+    );
+    assert_eq!(
+        type_after(CLASS, "setmetatable({ x = 1 }, { __index = Point })"),
+        "{ x: integer }"
+    );
+}
+
+#[test]
+fn setmetatable_checks_the_fields_it_is_given() {
+    assert_eq!(
+        errors(&format!(
+            "{CLASS}local p = setmetatable({{ x = 'one', z = 2 }}, Point)"
+        )),
+        [
+            "'one': expected `number`, found `string`",
+            "z: no field `z` in `Point`"
+        ]
+    );
 }
 
 #[test]

@@ -8,7 +8,7 @@ use super::annotations::string_value;
 use super::functions::{Usage, rest_of};
 use super::narrow::unparenthesized;
 use crate::error::CheckErrorKind;
-use crate::types::{FunctionType, TableType, TypeId, TypeList};
+use crate::types::{FunctionType, TableType, TypeData, TypeId, TypeList};
 
 const TYPE_NAMES: [&str; 8] = [
     "nil", "boolean", "number", "string", "table", "function", "thread", "userdata",
@@ -21,6 +21,7 @@ pub(super) enum Builtin {
     Select,
     Pcall,
     Require,
+    Setmetatable,
     Insert,
 }
 
@@ -35,6 +36,7 @@ impl Checker<'_> {
                     b"select" => Builtin::Select,
                     b"pcall" => Builtin::Pcall,
                     b"require" => Builtin::Require,
+                    b"setmetatable" => Builtin::Setmetatable,
                     _ => return None,
                 };
                 (name, builtin)
@@ -126,6 +128,36 @@ impl Checker<'_> {
                 let ty = self.require(arguments, span)?;
                 Some(TypeList {
                     types: vec![ty],
+                    rest: None,
+                })
+            }
+            // A table with `__index` set to itself is a class.
+            Builtin::Setmetatable => {
+                let [object, metatable] = arguments else {
+                    return None;
+                };
+                let path = self.path(metatable)?;
+                let class = self.path_type(&path)?;
+                let TypeData::Table(table) = self.types.get(self.types.expand(class)) else {
+                    return None;
+                };
+                if table.field("__index") != Some(class) {
+                    return None;
+                }
+                let object = unparenthesized(object);
+                match &object.kind {
+                    ExpressionKind::Table { fields } => {
+                        self.table_expecting(fields, class);
+                    }
+                    ExpressionKind::Name if self.empty_table(object).is_some() => {
+                        self.set_table_type(self.text(object.span), class);
+                    }
+                    _ => {
+                        self.infer(object);
+                    }
+                }
+                Some(TypeList {
+                    types: vec![class],
                     rest: None,
                 })
             }

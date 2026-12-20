@@ -413,7 +413,7 @@ impl<'a> Checker<'a> {
         known.map(|&(_, ty)| ty)
     }
 
-    fn path_type(&mut self, path: &Path<'a>) -> Option<TypeId> {
+    pub(super) fn path_type(&mut self, path: &Path<'a>) -> Option<TypeId> {
         let mut ty = self.scopes.variable(path.root)?.current()?;
         for count in 1..=path.fields.len() {
             let prefix = Path {
