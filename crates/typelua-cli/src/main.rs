@@ -252,3 +252,6 @@ fn install_panic_hook() {
         eprintln!("note: this is a bug in TypeLua.");
     }));
 }
+
+#[cfg(test)]
+mod tests;

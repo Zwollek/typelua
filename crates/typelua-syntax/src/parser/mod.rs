@@ -964,6 +964,3 @@ pub fn parse<S: AsRef<[u8]> + ?Sized>(tokens: &[Token], source: &S) -> ParseResu
         errors: parser.errors,
     }
 }
-
-#[cfg(test)]
-mod tests;

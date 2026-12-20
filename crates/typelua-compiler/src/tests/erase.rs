@@ -1,5 +1,6 @@
-use super::erase;
 use typelua_syntax::{lex, parse};
+
+use crate::erase::erase;
 
 fn erased(source: &str) -> String {
     let lexed = lex(source);

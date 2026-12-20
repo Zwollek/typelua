@@ -675,6 +675,3 @@ pub fn lex<S: AsRef<[u8]> + ?Sized>(source: &S) -> LexResult {
         errors: lexer.into_errors(),
     }
 }
-
-#[cfg(test)]
-mod tests;

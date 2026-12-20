@@ -217,6 +217,3 @@ impl Eraser<'_> {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

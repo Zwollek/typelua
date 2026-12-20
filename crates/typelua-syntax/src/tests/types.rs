@@ -1,7 +1,6 @@
+use super::parser::{parse_source, program, show_type, tree};
 use crate::ast::StatementKind;
-use crate::parser::tests::{parse_source, program, show_type, tree};
-use crate::parser::{ParseError, ParseErrorKind};
-use crate::{Span, TokenKind};
+use crate::{ParseError, ParseErrorKind, Span, TokenKind};
 
 /// The type in `type X = <source>`, printed back.
 fn ty(source: &str) -> String {

@@ -1,5 +1,4 @@
-use super::{Lexer, LexerError, LexerErrorKind, lex};
-use crate::{Span, Token, TokenKind};
+use crate::{Lexer, LexerError, LexerErrorKind, Span, Token, TokenKind, lex};
 
 fn lex_tokens(source: &str) -> Vec<Token> {
     let result = lex(source);
@@ -312,10 +311,10 @@ fn emits_eof_once_then_returns_none() {
     let mut lexer = Lexer::new("");
 
     assert_eq!(
-        lexer.next_token(),
+        lexer.next(),
         Some(Token::new(TokenKind::Eof, Span::new(0, 0)))
     );
-    assert_eq!(lexer.next_token(), None);
+    assert_eq!(lexer.next(), None);
 }
 
 #[test]

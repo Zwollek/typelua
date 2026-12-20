@@ -1,10 +1,9 @@
-use super::{ParseError, ParseErrorKind, ParseResult, parse};
 use crate::ast::{
     Attribute, AttributedName, Block, Chunk, Expression, ExpressionKind, FunctionBody, Generics,
     ResultTypes, Statement, StatementKind, TableField, TableFieldKind, TypeAnnotation,
     TypeExpression, TypeExpressionKind,
 };
-use crate::{Span, TokenKind, lex};
+use crate::{ParseError, ParseErrorKind, ParseResult, Span, TokenKind, lex, parse};
 
 pub(super) fn parse_source(source: &str) -> ParseResult {
     let lexed = lex(source);
