@@ -1,0 +1,23 @@
+# Limitations
+
+TypeLua was created for fun and is not meant for production. This page lists what the checker accepts although it can fail at run time, and what is not there yet.
+
+## Known holes
+
+- **Indexing gives `T`, not `T?`.** `list[10]` on a `{number}` has the type `number`, even when the element is missing.
+- **A declared local without a value is not tracked.** `local x: number` holds `nil` until its first assignment.
+- **Arrays and maps are covariant.** A `{integer}` fits where a `{number}` is expected, although the receiver could then store a float in it.
+- **Narrowing survives function calls.** A call that changes a narrowed variable does not reset what the checker knows.
+- **Incomplete tables can be used early.** `local t: T = {}` is fine when the missing fields are assigned before the block ends, but the table can be read before that.
+- **`setmetatable` is trusted.** The fields of the object are not checked for completeness, and a table is believed to have a metamethod when its type declares one.
+- **Casts are not checked.** `value as T` is accepted for any two types.
+- **Globals are per file.** The type of a global is taken from its declaration in the same file.
+
+## Not supported
+
+- function overloads
+- type arguments at a call, like `f<number>()`
+- a project file and building a whole project in one command
+- choosing the Lua version of the output: the Lua 5.5 `global` statement is kept as written
+- a type for file handles: values from `io.open` are `any`
+- editor integration
