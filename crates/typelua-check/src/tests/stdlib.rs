@@ -275,6 +275,31 @@ fn pcall_checks_the_arguments_of_the_function() {
 }
 
 #[test]
+fn io_read_takes_its_results_from_the_format() {
+    assert_eq!(type_after("", "io.read('n')"), "number?");
+    assert_eq!(type_after("", "io.read('*n')"), "number?");
+    assert_eq!(type_after("", "io.read('l')"), "string?");
+    assert_eq!(type_after("", "io.read('a')"), "string");
+    assert_eq!(type_after("", "io.read(5)"), "string?");
+    assert_eq!(type_after("", "io.read()"), "string?");
+    passes("local format = 'n'\nlocal x: integer = io.read(format)");
+    passes("local a, b = io.read('n', 'l')\nlocal x: number, y: string = a or 0, b or ''");
+}
+
+#[test]
+fn os_date_gives_a_table_for_the_table_format() {
+    assert_eq!(type_after("", "os.date()"), "string");
+    assert_eq!(type_after("", "os.date('%Y')"), "string");
+    assert_eq!(type_after("", "os.date('*t').year"), "integer");
+    assert_eq!(type_after("", "os.date('!*t', 0).isdst"), "boolean");
+    passes("local format = '%Y'\nlocal x: integer = os.date(format)");
+    assert_eq!(
+        errors("local t = os.date('*t', 'now')"),
+        ["'now': expected `integer?`, found `string`"]
+    );
+}
+
+#[test]
 fn setmetatable_gives_back_its_table() {
     assert_eq!(
         type_after("local t = setmetatable({ x = 1 }, {})", "t"),

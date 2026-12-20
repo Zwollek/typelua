@@ -25,6 +25,8 @@ pub(super) enum Builtin {
     Ipairs,
     Setmetatable,
     Insert,
+    Read,
+    Date,
 }
 
 impl Checker<'_> {
@@ -45,13 +47,17 @@ impl Checker<'_> {
                 (name, builtin)
             }
             ExpressionKind::Field { object, name } => {
-                let is_insert = object.kind == ExpressionKind::Name
-                    && self.text(object.span) == b"table"
-                    && self.text(name.span) == b"insert";
-                if !is_insert {
+                if object.kind != ExpressionKind::Name {
                     return None;
                 }
-                (self.text(object.span), Builtin::Insert)
+                let library = self.text(object.span);
+                let builtin = match (library, self.text(name.span)) {
+                    (b"table", b"insert") => Builtin::Insert,
+                    (b"io", b"read") => Builtin::Read,
+                    (b"os", b"date") => Builtin::Date,
+                    _ => return None,
+                };
+                (library, builtin)
             }
             _ => return None,
         };
@@ -197,7 +203,71 @@ impl Checker<'_> {
                 let callee = self.insert_at();
                 Some(self.call_type(callee, list.span, None, arguments, span, usage))
             }
+            Builtin::Read => {
+                let results = self.read_results(arguments)?;
+                self.infer_all(arguments);
+                Some(results)
+            }
+            Builtin::Date => {
+                let result = self.date_result(arguments)?;
+                let library = self.scopes.standard(b"os")?;
+                let declared = self.field_type(library, "date")?;
+                self.call_type(declared, span, None, arguments, span, Usage::Value);
+                Some(TypeList {
+                    types: vec![result],
+                    rest: None,
+                })
+            }
         }
+    }
+
+    fn read_results(&mut self, formats: &[Expression]) -> Option<TypeList> {
+        let line = self.types.optional(TypeId::STRING);
+        let mut types = Vec::new();
+        for format in formats {
+            let format = unparenthesized(format);
+            let ty = match format.kind {
+                ExpressionKind::Number => line,
+                ExpressionKind::String => {
+                    let text = string_value(self.text(format.span));
+                    match text.trim_start_matches('*').chars().next() {
+                        Some('n') => self.types.optional(TypeId::NUMBER),
+                        Some('a') => TypeId::STRING,
+                        Some('l' | 'L') => line,
+                        _ => return None,
+                    }
+                }
+                _ => return None,
+            };
+            types.push(ty);
+        }
+        if types.is_empty() {
+            types.push(line);
+        }
+        Some(TypeList { types, rest: None })
+    }
+
+    fn date_result(&mut self, arguments: &[Expression]) -> Option<TypeId> {
+        let Some(format) = arguments.first() else {
+            return Some(TypeId::STRING);
+        };
+        let format = unparenthesized(format);
+        if format.kind != ExpressionKind::String {
+            return None;
+        }
+        let text = string_value(self.text(format.span));
+        if !text.trim_start_matches('!').starts_with("*t") {
+            return Some(TypeId::STRING);
+        }
+        let mut fields = Vec::new();
+        for name in ["year", "month", "day", "hour", "min", "sec", "wday", "yday"] {
+            fields.push((name.to_string(), TypeId::INTEGER));
+        }
+        fields.push(("isdst".to_string(), TypeId::BOOLEAN));
+        Some(self.types.table(TableType {
+            fields,
+            indexer: None,
+        }))
     }
 
     // `<T>(list: {T}, position: integer, value: T) -> ()`.
