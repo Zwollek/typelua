@@ -198,6 +198,58 @@ fn a_constant_without_a_value_is_nil() {
 }
 
 #[test]
+fn a_typed_local_without_a_value_is_not_read_before_an_assignment() {
+    passes("local x: number\nx = 1\nlocal n: number = x");
+    passes("local x: number?\nlocal n: number? = x");
+    passes("local x: any\nlocal n: number = x");
+    passes("global x: number\nlocal n: number = x");
+    assert_eq!(
+        errors("local x: number\nlocal n: number = x"),
+        ["x: variable `x` is used before it is assigned"]
+    );
+    assert_eq!(
+        helps("local x: number\nprint(x)"),
+        ["assign a value first, or declare it as `x: number?`"]
+    );
+}
+
+#[test]
+fn a_typed_local_needs_a_value_on_every_path() {
+    let flag = "local flag: boolean = true\nlocal x: number\n";
+    passes(&format!(
+        "{flag}if flag then x = 1 else x = 2 end\nprint(x)"
+    ));
+    passes(&format!(
+        "{flag}if flag then x = 1 else error('no') end\nprint(x)"
+    ));
+    assert_eq!(
+        errors(&format!("{flag}if flag then x = 1 end\nprint(x)")),
+        ["x: variable `x` is used before it is assigned"]
+    );
+    assert_eq!(
+        errors(&format!("{flag}if flag then print(x) end\nx = 1")),
+        ["x: variable `x` is used before it is assigned"]
+    );
+}
+
+#[test]
+fn a_typed_local_can_be_assigned_by_a_loop_or_a_later_function() {
+    passes("local x: number\nfor i = 1, 3 do x = i end\nprint(x)");
+    passes(concat!(
+        "local odd: (n: integer) -> boolean\n",
+        "local function even(n: integer): boolean\n",
+        "  if n == 0 then return true end\n",
+        "  return odd(n - 1)\n",
+        "end\n",
+        "function odd(n) return n ~= 0 and even(n - 1) end\n",
+    ));
+    assert_eq!(
+        errors("local x: number\nlocal function f() return x end"),
+        ["x: variable `x` is used before it is assigned"]
+    );
+}
+
+#[test]
 fn a_cast_gives_the_written_type() {
     passes("local x = 1.5 as integer\nlocal n: integer = x");
     assert_eq!(
@@ -262,7 +314,7 @@ fn never_fits_everything_and_takes_nothing() {
         errors("local n: never = 1"),
         ["1: expected `never`, found `integer`"]
     );
-    passes("local n: never\nlocal s: string = n");
+    passes("global n: never\nlocal s: string = n");
 }
 
 #[test]
@@ -278,7 +330,7 @@ fn a_union_takes_each_of_its_members() {
 fn a_union_fits_only_what_takes_every_member() {
     passes("local x: integer | string = 1\nlocal y: number | string | nil = x");
     assert_eq!(
-        errors("local x: number | string\nlocal n: number = x"),
+        errors("global x: number | string\nlocal n: number = x"),
         ["x: expected `number`, found `number | string`"]
     );
 }
@@ -563,5 +615,5 @@ fn true_and_false_are_types() {
         errors("local b: boolean = true\nlocal no: false = b"),
         ["b: expected `false`, found `boolean`"]
     );
-    assert_eq!(type_after("local both: true | false", "both"), "boolean");
+    assert_eq!(type_after("global both: true | false", "both"), "boolean");
 }

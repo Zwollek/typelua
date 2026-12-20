@@ -645,7 +645,11 @@ impl<'a> Checker<'a> {
                     paths.push((fields, self.types.union(&[ty, other])));
                 }
             }
-            merged.push(Known { narrowed, paths });
+            merged.push(Known {
+                narrowed,
+                paths,
+                is_unassigned: one.is_unassigned || other.is_unassigned,
+            });
         }
         merged
     }

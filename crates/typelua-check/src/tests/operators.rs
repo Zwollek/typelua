@@ -280,7 +280,7 @@ fn length_of_other_values_is_an_error() {
 fn an_alias_is_looked_through() {
     passes(concat!(
         "type Id = integer\ntype Names = {string}\n",
-        "local id: Id, names: Names\n",
+        "global id: Id, names: Names\n",
         "local next: integer = id + 1\n",
         "local count: integer = #names\n",
         "local same: boolean = id == 2\n",

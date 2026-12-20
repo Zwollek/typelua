@@ -28,6 +28,23 @@ print(name, age, ratio, limit)
 
 Here `age` is an `integer` and `ratio` is a `number`.
 
+A local with a type and no value has to be assigned before it is read, unless its type accepts `nil`.
+
+```lua
+local total: number
+print(total)
+```
+
+```text
+error: variable `total` is used before it is assigned
+ --> total.tlua:2:7
+  |
+2 | print(total)
+  |       ^^^^^
+  |
+  = help: assign a value first, or declare it as `total: number?`
+```
+
 ## `integer` and `number`
 
 An `integer` fits where a `number` is expected. The other direction is an error.

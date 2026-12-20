@@ -120,6 +120,15 @@ impl Checker<'_> {
             return TypeId::ERROR;
         };
         if let Some(ty) = variable.current() {
+            if std::mem::take(&mut variable.known.is_unassigned) {
+                let text = self.name(name);
+                let optional = self.types.union(&[ty, TypeId::NIL]);
+                let help = format!(
+                    "assign a value first, or declare it as `{text}: {}`",
+                    self.display(optional)
+                );
+                self.error_with_help(CheckErrorKind::UnassignedVariable(text), name, help);
+            }
             return ty;
         }
         // Never filled.

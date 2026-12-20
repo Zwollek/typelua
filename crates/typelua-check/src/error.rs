@@ -67,6 +67,9 @@ pub enum CheckErrorKind {
     /// A variable is read before anything gave it a type.
     UnknownVariableType(String),
 
+    /// A variable with a declared type is read before its first assignment.
+    UnassignedVariable(String),
+
     /// A type name is not declared.
     UnknownType(String),
 
@@ -144,6 +147,9 @@ impl fmt::Display for CheckErrorKind {
             Self::Index { ty, key } => write!(f, "cannot index `{ty}` with `{key}`"),
             Self::ParameterNeedsType => f.write_str("parameter needs a type"),
             Self::UnknownVariableType(name) => write!(f, "type of `{name}` is not known yet"),
+            Self::UnassignedVariable(name) => {
+                write!(f, "variable `{name}` is used before it is assigned")
+            }
             Self::UnknownType(name) => write!(f, "unknown type `{name}`"),
             Self::DuplicateType(name) => write!(f, "duplicate type `{name}`"),
             Self::BuiltInType(name) => write!(f, "cannot redefine built-in type `{name}`"),

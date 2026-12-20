@@ -39,6 +39,7 @@ pub(crate) struct Checker<'a> {
     insert_at: Option<TypeId>,
     exports: Vec<(String, AliasId)>,
     has_broken_module: bool,
+    is_declaration: bool,
     errors: Vec<CheckError>,
 }
 
@@ -65,6 +66,7 @@ impl<'a> Checker<'a> {
             insert_at: None,
             exports: Vec::new(),
             has_broken_module: false,
+            is_declaration: false,
             errors: Vec::new(),
         }
     }

@@ -44,10 +44,10 @@ fn passes(source: &str) {
 }
 
 const DECLARATIONS: &str = concat!(
-    "local i: integer, n: number, s: string, b: boolean\n",
-    "local a: any, u: unknown, maybe: number?, either: integer | number\n",
-    "local list: {string}, map: { [string]: number }, point: { x: number }\n",
-    "local state: \"on\" | \"off\", f: () -> ()\n",
+    "global i: integer, n: number, s: string, b: boolean\n",
+    "global a: any, u: unknown, maybe: number?, either: integer | number\n",
+    "global list: {string}, map: { [string]: number }, point: { x: number }\n",
+    "global state: \"on\" | \"off\", f: () -> ()\n",
 );
 
 /// The type of an expression over the variables in `DECLARATIONS`.

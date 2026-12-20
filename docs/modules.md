@@ -47,7 +47,7 @@ It looks in the working directory first, then in every folder given with `--path
 
 ## Declaration files
 
-A `.d.tlua` file describes a module that is not written in TypeLua. It uses the normal syntax and is never built.
+A `.d.tlua` file describes a module that is not written in TypeLua. It uses the normal syntax and is never built. A local in it needs no value.
 
 `vendor/json.d.tlua`:
 

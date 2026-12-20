@@ -9,6 +9,7 @@ use crate::types::{AliasId, TypeId};
 pub(crate) struct Known<'a> {
     pub(crate) narrowed: Option<TypeId>,
     pub(crate) paths: Vec<(Vec<&'a [u8]>, TypeId)>,
+    pub(crate) is_unassigned: bool,
 }
 
 pub(crate) struct Variable<'a> {

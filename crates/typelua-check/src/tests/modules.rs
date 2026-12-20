@@ -3,15 +3,16 @@ use typelua_syntax::{lex, parse};
 use super::{errors, helps, passes};
 use crate::{ModuleLoader, Program, SourceFile};
 
-// Modules by name: `app.geometry` is the file `app/geometry.tlua`.
+// Modules by name: `app.geometry` is the file `app/geometry.tlua` or `app/geometry.d.tlua`.
 struct Files(Vec<(String, String)>);
 
 impl ModuleLoader for Files {
     fn load(&self, name: &str) -> Option<SourceFile> {
-        let path = format!("{}.tlua", name.replace('.', "/"));
-        let (_, source) = self.0.iter().find(|(file, _)| *file == path)?;
+        let base = name.replace('.', "/");
+        let paths = [format!("{base}.tlua"), format!("{base}.d.tlua")];
+        let (path, source) = self.0.iter().find(|(file, _)| paths.contains(file))?;
         Some(SourceFile {
-            path,
+            path: path.clone(),
             source: source.clone(),
         })
     }
@@ -310,13 +311,25 @@ fn a_module_is_checked_once() {
 }
 
 #[test]
+fn only_a_declaration_file_can_return_a_local_without_a_value() {
+    let socket = "local socket: { connect: (host: string) -> integer }\nreturn socket";
+    let main = "local socket = require('socket')\nsocket.connect('localhost')";
+    clean(&[("socket.d.tlua", socket)], main);
+    let run = run(&[("socket.tlua", socket)], main);
+    assert_eq!(
+        run.modules,
+        ["socket.tlua socket: variable `socket` is used before it is assigned"]
+    );
+}
+
+#[test]
 fn a_declaration_file_describes_a_module() {
     let socket = "\
 export type Socket = { send: (self: Socket, data: string) -> integer }
 local socket: { connect: (host: string, port: integer) -> Socket }
 return socket
 ";
-    let files = [("socket.tlua", socket)];
+    let files = [("socket.d.tlua", socket)];
     clean(
         &files,
         "local socket = require('socket')\nlocal s: socket.Socket = socket.connect('localhost', 80)\nlocal sent: integer = s:send('hi')",

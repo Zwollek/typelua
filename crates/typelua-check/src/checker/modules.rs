@@ -105,6 +105,7 @@ impl Modules {
         self.by_path.insert(path.to_string(), None);
         self.loading.push(path.to_string());
         let mut checker = Checker::new(source, types, self);
+        checker.is_declaration = path.ends_with(".d.tlua");
         let flow = checker.chunk(&chunk.block);
         let module = checker.finish(flow);
         self.loading.pop();

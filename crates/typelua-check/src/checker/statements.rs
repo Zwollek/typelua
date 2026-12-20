@@ -191,7 +191,7 @@ impl<'a> Checker<'a> {
         None
     }
 
-    fn declaration(&mut self, variables: &[AttributedName], values: &[Expression]) {
+    fn declaration(&mut self, variables: &[AttributedName], values: &[Expression], is_local: bool) {
         let mut annotations = Vec::new();
         for name in variables {
             let annotation = name.annotation.as_ref();
@@ -212,7 +212,12 @@ impl<'a> Checker<'a> {
                     variable.known.narrowed = narrowed;
                     variable.missing = missing;
                 }
-                (Some(_), None) => {}
+                // A global or a declaration file only says that the value exists.
+                (Some(expected), None) => {
+                    variable.known.is_unassigned = is_local
+                        && !self.is_declaration
+                        && !is_assignable(self.types, TypeId::NIL, expected);
+                }
                 (None, Some(source)) if source.is_empty_table() => variable.is_empty_table = true,
                 (None, Some(source)) => {
                     let found = self.infer_source(source);
@@ -269,7 +274,7 @@ impl<'a> Checker<'a> {
                     if let Some(variable) = self.scopes.variable(self.text(target)) {
                         variable.known = Known {
                             narrowed: assigned.narrowed.filter(|_| !variable.is_shared),
-                            paths: Vec::new(),
+                            ..Known::default()
                         };
                         if assigned.first.is_some() {
                             variable.ty = assigned.first;
@@ -401,7 +406,7 @@ impl<'a> Checker<'a> {
         if let Some(variable) = self.scopes.variable(self.text(name)) {
             variable.known = Known {
                 narrowed: narrowed.filter(|_| !variable.is_shared),
-                paths: Vec::new(),
+                ..Known::default()
             };
             if ty.is_none() {
                 variable.ty = Some(found);
@@ -435,8 +440,12 @@ impl<'a> Checker<'a> {
 
     fn statement(&mut self, statement: &Statement) -> Flow {
         match &statement.kind {
-            StatementKind::Local { variables, values }
-            | StatementKind::Global { variables, values } => self.declaration(variables, values),
+            StatementKind::Local { variables, values } => {
+                self.declaration(variables, values, true);
+            }
+            StatementKind::Global { variables, values } => {
+                self.declaration(variables, values, false);
+            }
             StatementKind::GlobalAll { attribute } => {
                 self.scopes.set_global_star(attribute.is_some());
             }

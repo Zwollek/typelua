@@ -5,7 +5,7 @@ TypeLua was created for fun and is not meant for production. This page lists wha
 ## Known holes
 
 - **Indexing gives `T`, not `T?`.** `list[10]` on a `{number}` has the type `number`, even when the element is missing.
-- **A declared local without a value is not tracked.** `local x: number` holds `nil` until its first assignment.
+- **A loop or an inner function counts as an assignment.** After `local x: number`, a loop that assigns `x` may not run, but `x` can be read after it.
 - **Arrays and maps are covariant.** A `{integer}` fits where a `{number}` is expected, although the receiver could then store a float in it.
 - **Narrowing survives function calls.** A call that changes a narrowed variable does not reset what the checker knows.
 - **Incomplete tables can be used early.** `local t: T = {}` is fine when the missing fields are assigned before the block ends, but the table can be read before that.
