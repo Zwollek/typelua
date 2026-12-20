@@ -9,6 +9,7 @@ use super::Checker;
 use super::annotations::string_value;
 use super::narrow::unparenthesized;
 use crate::error::{CheckError, CheckErrorKind};
+use crate::scope::TypeName;
 use crate::types::{AliasId, TypeId, TypeTable};
 
 /// A file that a loader found for a module.
@@ -63,13 +64,19 @@ pub(super) enum RequireError {
     Circular(Vec<String>),
 }
 
+#[derive(Default)]
+pub(crate) struct Library {
+    pub(crate) variables: Vec<(Span, TypeId)>,
+    pub(crate) types: Vec<(Span, TypeName)>,
+}
+
 pub(crate) struct Modules {
     loader: Box<dyn ModuleLoader>,
     modules: Vec<Module>,
     by_path: HashMap<String, Option<ModuleId>>,
     loading: Vec<String>,
     reports: Vec<FileErrors>,
-    pub(crate) library: Vec<(Span, TypeId)>,
+    pub(crate) library: Library,
 }
 
 impl Modules {
@@ -80,7 +87,7 @@ impl Modules {
             by_path: HashMap::new(),
             loading: Vec::new(),
             reports: Vec::new(),
-            library: Vec::new(),
+            library: Library::default(),
         }
     }
 

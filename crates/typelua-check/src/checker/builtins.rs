@@ -26,6 +26,7 @@ pub(super) enum Builtin {
     Setmetatable,
     Insert,
     Read,
+    Lines,
     Date,
 }
 
@@ -54,6 +55,7 @@ impl Checker<'_> {
                 let builtin = match (library, self.text(name.span)) {
                     (b"table", b"insert") => Builtin::Insert,
                     (b"io", b"read") => Builtin::Read,
+                    (b"io", b"lines") => Builtin::Lines,
                     (b"os", b"date") => Builtin::Date,
                     _ => return None,
                 };
@@ -208,6 +210,13 @@ impl Checker<'_> {
                 self.infer_all(arguments);
                 Some(results)
             }
+            Builtin::Lines => {
+                let results = self.read_results(arguments.get(1..).unwrap_or_default())?;
+                let library = self.scopes.standard(b"io")?;
+                let declared = self.field_type(library, "lines")?;
+                self.call_type(declared, span, None, arguments, span, Usage::Value);
+                Some(self.line_iterator(results))
+            }
             Builtin::Date => {
                 let result = self.date_result(arguments)?;
                 let library = self.scopes.standard(b"os")?;
@@ -218,6 +227,39 @@ impl Checker<'_> {
                     rest: None,
                 })
             }
+        }
+    }
+
+    pub(super) fn file_results(
+        &mut self,
+        object: TypeId,
+        method: &str,
+        formats: &[Expression],
+    ) -> Option<TypeList> {
+        // `io.stdin` has the type of a file.
+        let library = self.scopes.standard(b"io")?;
+        if self.field_type(library, "stdin") != Some(object) {
+            return None;
+        }
+        match method {
+            "read" => self.read_results(formats),
+            "lines" => {
+                let results = self.read_results(formats)?;
+                Some(self.line_iterator(results))
+            }
+            _ => None,
+        }
+    }
+
+    fn line_iterator(&mut self, results: TypeList) -> TypeList {
+        let iterator = self.types.function(FunctionType {
+            generics: Vec::new(),
+            parameters: TypeList::default(),
+            results,
+        });
+        TypeList {
+            types: vec![iterator],
+            rest: None,
         }
     }
 

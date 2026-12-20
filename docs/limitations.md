@@ -19,5 +19,4 @@ TypeLua was created for fun and is not meant for production. This page lists wha
 - type arguments at a call, like `f<number>()`
 - a project file and building a whole project in one command
 - choosing the Lua version of the output: the Lua 5.5 `global` statement is kept as written
-- a type for file handles: values from `io.open` are `any`
 - editor integration

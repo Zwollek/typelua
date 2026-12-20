@@ -41,10 +41,32 @@ end
 | `io.read("n")` | `number?` |
 | `io.read("l")`, `io.read()` | `string?` |
 | `io.read("a")` | `string` |
+| `io.lines("data.txt")` | an iterator over `string` lines |
 | `os.date("*t")` | a table with `year`, `month`, `day`, `hour`, `min`, `sec`, `wday`, `yday`, `isdst` |
 | `os.date("%Y")`, `os.date()` | `string` |
 
-File handles from `io.open` have the type `any`.
+## Files
+
+A file handle has the type `File`. `io.open` gives a `File?`, so the handle is checked before it is used. `file:read` and `file:lines` follow the same formats as `io.read`.
+
+```lua
+local function count_lines(file: File): integer
+  local count = 0
+  for line in file:lines() do
+    if #line > 0 then
+      count = count + 1
+    end
+  end
+  return count
+end
+
+local file, message = io.open("data.txt")
+if not file then
+  error("cannot open: " .. tostring(message))
+end
+print(count_lines(file))
+file:close()
+```
 
 ## Global names
 

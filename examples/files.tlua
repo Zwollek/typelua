@@ -3,10 +3,15 @@ if not file then
   error("cannot open: " .. tostring(message))
 end
 
-local lines = {}
-for line in file:lines() do
-  lines[#lines + 1] = line
+local function read_lines(from: File): {string}
+  local lines = {}
+  for line in from:lines() do
+    lines[#lines + 1] = line
+  end
+  return lines
 end
+
+local lines = read_lines(file)
 file:close()
 
 local port = tonumber(os.getenv("PORT") or "8080")

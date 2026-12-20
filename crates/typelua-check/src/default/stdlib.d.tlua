@@ -43,21 +43,31 @@ global coroutine: {
 
 global debug: any
 
+type File = {
+  close: (self: File) -> (boolean?, string?, integer?),
+  flush: (self: File) -> (boolean?, string?, integer?),
+  lines: (self: File, ...string | integer) -> (() -> (...any)),
+  read: (self: File, ...string | integer) -> (...any),
+  seek: (self: File, whence: string?, offset: integer?) -> (integer?, string?, integer?),
+  setvbuf: (self: File, mode: string, size: integer?) -> (boolean?, string?, integer?),
+  write: (self: File, ...string | number) -> (File?, string?, integer?),
+}
+
 global io: {
-  close: (file: any) -> (...any),
-  flush: () -> (),
-  input: (file: any) -> any,
-  lines: (name: string?, ...any) -> (() -> (...any)),
-  open: (name: string, mode: string?) -> (any, string?, integer?),
-  output: (file: any) -> any,
-  popen: (program: string, mode: string?) -> (any, string?),
-  read: (...any) -> (...any),
-  stderr: any,
-  stdin: any,
-  stdout: any,
-  tmpfile: () -> any,
+  close: (file: File?) -> (boolean?, string?, integer?),
+  flush: () -> (boolean?, string?, integer?),
+  input: (file: File | string | nil) -> File,
+  lines: (name: string?, ...string | integer) -> (() -> (...any)),
+  open: (name: string, mode: string?) -> (File?, string?, integer?),
+  output: (file: File | string | nil) -> File,
+  popen: (program: string, mode: string?) -> (File?, string?, integer?),
+  read: (...string | integer) -> (...any),
+  stderr: File,
+  stdin: File,
+  stdout: File,
+  tmpfile: () -> (File?, string?, integer?),
   type: (value: any) -> string?,
-  write: (...string | number) -> any,
+  write: (...string | number) -> (File?, string?, integer?),
 }
 
 global math: {

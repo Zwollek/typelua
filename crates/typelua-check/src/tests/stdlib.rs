@@ -286,6 +286,50 @@ fn io_read_takes_its_results_from_the_format() {
     passes("local a, b = io.read('n', 'l')\nlocal x: number, y: string = a or 0, b or ''");
 }
 
+const OPEN: &str = "local file = assert(io.open('data.txt'))";
+
+#[test]
+fn a_file_handle_has_the_type_file() {
+    assert_eq!(type_after("", "io.open('data.txt')"), "File?");
+    assert_eq!(type_after("", "io.stdout"), "File");
+    passes("local function close(file: File) file:close() end\nclose(io.stdin)");
+    passes(&format!("{OPEN}\nfile:write('a', 1)\nfile:seek('set', 0)"));
+    assert_eq!(
+        errors(&format!("{OPEN}\nfile:rewind()")),
+        ["rewind: no field `rewind` in `File`"]
+    );
+    assert_eq!(
+        errors("local file = io.open('data.txt')\nfile:close()"),
+        ["file: cannot index `File?`"]
+    );
+}
+
+#[test]
+fn a_file_reads_by_its_format() {
+    assert_eq!(type_after(OPEN, "file:read('n')"), "number?");
+    assert_eq!(type_after(OPEN, "file:read()"), "string?");
+    assert_eq!(type_after(OPEN, "file:read('a')"), "string");
+    assert_eq!(
+        errors(&format!("{OPEN}\nfile:read(true)")),
+        ["true: expected `integer | string`, found `boolean`"]
+    );
+}
+
+#[test]
+fn lines_give_what_the_format_reads() {
+    passes(&format!(
+        "{OPEN}\nfor line in file:lines() do local s: string = line end"
+    ));
+    passes(&format!(
+        "{OPEN}\nfor n in file:lines('n') do local x: number = n end"
+    ));
+    passes("for line in io.lines('data.txt') do local s: string = line end");
+    assert_eq!(
+        errors("for line in io.lines(1) do end"),
+        ["1: expected `string?`, found `integer`"]
+    );
+}
+
 #[test]
 fn os_date_gives_a_table_for_the_table_format() {
     assert_eq!(type_after("", "os.date()"), "string");

@@ -11,10 +11,11 @@ mod operators;
 mod statements;
 mod tables;
 
+use typelua_syntax::ast::StatementKind;
 use typelua_syntax::{Span, lex, parse};
 
 use self::functions::FunctionState;
-use self::modules::{Module, Modules};
+use self::modules::{Library, Module, Modules};
 use self::narrow::Flow;
 use crate::error::{CheckError, CheckErrorKind};
 use crate::scope::{Scopes, Variable};
@@ -48,9 +49,12 @@ impl<'a> Checker<'a> {
         // The outermost scope is the standard library.
         let mut scopes = Scopes::default();
         scopes.push();
-        for &(span, ty) in &modules.library {
-            let name = &STANDARD_LIBRARY.as_bytes()[span.start..span.end];
-            scopes.declare(Variable::new(name, span, Some(ty)));
+        let name = |span: Span| &STANDARD_LIBRARY.as_bytes()[span.start..span.end];
+        for &(span, ty) in &modules.library.variables {
+            scopes.declare(Variable::new(name(span), span, Some(ty)));
+        }
+        for &(span, type_name) in &modules.library.types {
+            scopes.declare_type(name(span), type_name);
         }
         Self {
             source,
@@ -71,12 +75,25 @@ impl<'a> Checker<'a> {
         }
     }
 
-    pub(crate) fn library(types: &mut TypeTable, modules: &mut Modules) -> Vec<(Span, TypeId)> {
+    pub(crate) fn library(types: &mut TypeTable, modules: &mut Modules) -> Library {
         let lexed = lex(STANDARD_LIBRARY);
         let parsed = parse(&lexed.tokens, STANDARD_LIBRARY);
+        let block = &parsed.chunk.block;
         let mut checker = Checker::new(STANDARD_LIBRARY.as_bytes(), types, modules);
-        checker.statements(&parsed.chunk.block);
-        checker.scopes.library()
+        checker.declare_aliases(block);
+        checker.statements(block);
+        let mut types = Vec::new();
+        for statement in &block.statements {
+            if let StatementKind::TypeAlias { name, .. } = &statement.kind
+                && let Some(type_name) = checker.scopes.type_name(checker.text(name.span))
+            {
+                types.push((name.span, type_name));
+            }
+        }
+        Library {
+            variables: checker.scopes.library(),
+            types,
+        }
     }
 
     fn finish(mut self, flow: Flow) -> Module {

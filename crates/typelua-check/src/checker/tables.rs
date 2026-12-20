@@ -227,7 +227,9 @@ impl<'a> Checker<'a> {
             return rest_of(TypeId::ERROR);
         };
         let receiver = Some((object_type, object.span));
-        self.call_type(callee, method.span, receiver, arguments, span, usage)
+        let results = self.call_type(callee, method.span, receiver, arguments, span, usage);
+        self.file_results(object_type, &name, arguments)
+            .unwrap_or(results)
     }
 
     // Names give fields, the other entries give the indexer.
