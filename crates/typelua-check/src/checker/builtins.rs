@@ -8,6 +8,7 @@ use super::annotations::string_value;
 use super::functions::{Usage, rest_of};
 use super::narrow::unparenthesized;
 use crate::error::CheckErrorKind;
+use crate::relations::is_assignable;
 use crate::types::{FunctionType, TableType, TypeData, TypeId, TypeList};
 
 const TYPE_NAMES: [&str; 8] = [
@@ -21,6 +22,7 @@ pub(super) enum Builtin {
     Select,
     Pcall,
     Require,
+    Ipairs,
     Setmetatable,
     Insert,
 }
@@ -36,6 +38,7 @@ impl Checker<'_> {
                     b"select" => Builtin::Select,
                     b"pcall" => Builtin::Pcall,
                     b"require" => Builtin::Require,
+                    b"ipairs" => Builtin::Ipairs,
                     b"setmetatable" => Builtin::Setmetatable,
                     _ => return None,
                 };
@@ -130,6 +133,31 @@ impl Checker<'_> {
                     types: vec![ty],
                     rest: None,
                 })
+            }
+            Builtin::Ipairs => {
+                let [list] = arguments else {
+                    return None;
+                };
+                let path = self.path(list)?;
+                let found = self.path_type(&path)?;
+                let TypeData::Table(table) = self.types.get(self.types.expand(found)) else {
+                    return None;
+                };
+                let is_list = match table.indexer {
+                    Some((key, _)) => is_assignable(self.types, TypeId::INTEGER, key),
+                    None => table.fields.is_empty(),
+                };
+                if is_list {
+                    return None;
+                }
+                let callee = self.scopes.standard(b"ipairs")?;
+                let TypeData::Function(function) = self.types.get(callee) else {
+                    return None;
+                };
+                let wanted = function.parameters.at(0);
+                let help = "use `pairs` for a table without integer keys".to_string();
+                self.mismatch(list.span, wanted, found, Some(help));
+                Some(rest_of(TypeId::ERROR))
             }
             // A table with `__index` set to itself is a class.
             Builtin::Setmetatable => {

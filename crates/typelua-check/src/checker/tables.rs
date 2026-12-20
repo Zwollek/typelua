@@ -153,11 +153,16 @@ impl<'a> Checker<'a> {
 
     pub(super) fn index(&mut self, object: &Expression, key: &Expression) -> TypeId {
         let object_type = self.infer(object);
-        self.element(object_type, key, object.span)
+        self.element(object_type, key, object)
             .unwrap_or(TypeId::ERROR)
     }
 
-    fn element(&mut self, object_type: TypeId, key: &Expression, object: Span) -> Option<TypeId> {
+    fn element(
+        &mut self,
+        object_type: TypeId,
+        key: &Expression,
+        object: &Expression,
+    ) -> Option<TypeId> {
         // `t["name"]` is `t.name`.
         let name = match unparenthesized(key).kind {
             ExpressionKind::String => Some(string_value(self.text(key.span))),
@@ -178,17 +183,30 @@ impl<'a> Checker<'a> {
             TypeData::String | TypeData::Literal(_)
         );
         if is_string || self.field_names(object_type).is_none() {
-            self.not_indexable(object_type, object);
+            self.not_indexable(object_type, object.span);
         } else if let Some(name) = name {
-            self.unknown_field(object_type, &name, key.span, object, "");
+            self.unknown_field(object_type, &name, key.span, object.span, "");
         } else {
             let key_type = self.types.widen(key_type);
             let kind = CheckErrorKind::Index {
                 ty: self.display(object_type),
                 key: self.display(key_type),
             };
-            let help = "give the table an indexer, like `{string}` or `{ [string]: number }`";
-            self.error_with_help(kind, key.span, help.to_string());
+            let help = match &unparenthesized(object).kind {
+                ExpressionKind::Field {
+                    object: owner,
+                    name,
+                } if object_type == TypeId::EMPTY_TABLE => {
+                    format!(
+                        "declare the type of `{}` with a field like `{}: {{string}}`",
+                        self.name(owner.span),
+                        self.name(name.span)
+                    )
+                }
+                _ => "give the table an indexer, like `{string}` or `{ [string]: number }`"
+                    .to_string(),
+            };
+            self.error_with_help(kind, key.span, help);
         }
         None
     }
@@ -432,7 +450,7 @@ impl<'a> Checker<'a> {
             }
             ExpressionKind::Index { object, key } => {
                 let object_type = self.infer(object);
-                self.element(object_type, key, object.span)
+                self.element(object_type, key, object)
             }
             _ => {
                 self.infer(target);

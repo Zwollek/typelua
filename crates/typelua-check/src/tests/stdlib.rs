@@ -48,6 +48,20 @@ fn ipairs_gives_the_index_and_the_element() {
 }
 
 #[test]
+fn ipairs_on_a_map_points_to_pairs() {
+    let help = "use `pairs` for a table without integer keys";
+    assert_eq!(
+        helps(&format!("{VALUES}for i, item in ipairs(map) do end")),
+        [help]
+    );
+    assert_eq!(
+        helps("local point = { x = 1 }\nfor i, item in ipairs(point) do end"),
+        [help]
+    );
+    assert!(helps("for i, item in ipairs(5) do end").is_empty());
+}
+
+#[test]
 fn pairs_gives_the_key_and_the_value() {
     let source = format!(
         "{VALUES}for key, value in pairs(map) do local p: never, q: never = key, value end"

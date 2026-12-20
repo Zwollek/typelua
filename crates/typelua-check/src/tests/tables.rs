@@ -719,3 +719,13 @@ fn true_and_false_tag_a_union() {
         ]
     );
 }
+
+#[test]
+fn an_empty_table_in_a_field_says_where_to_put_the_type() {
+    let source = "local state = { items = {} }\nstate.items[1] = 'a'";
+    assert_eq!(errors(source), ["1: cannot index `{}` with `integer`"]);
+    assert_eq!(
+        helps(source),
+        ["declare the type of `state` with a field like `items: {string}`"]
+    );
+}
