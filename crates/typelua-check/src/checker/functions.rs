@@ -349,6 +349,12 @@ impl Checker<'_> {
                 return rest_of(expanded);
             }
             _ => {
+                if receiver.is_none()
+                    && let Some(method) = self.call_method(callee_type)
+                {
+                    let object = Some((callee_type, callee));
+                    return self.call_type(method, callee, object, arguments, span, usage);
+                }
                 self.infer_all(arguments);
                 let kind = CheckErrorKind::NotCallable(self.display(callee_type));
                 let is_optional = is_assignable(self.types, TypeId::NIL, callee_type);
@@ -409,6 +415,18 @@ impl Checker<'_> {
             return rest_of(TypeId::ERROR);
         }
         function.results
+    }
+
+    fn call_method(&self, ty: TypeId) -> Option<TypeId> {
+        let TypeData::Table(table) = self.types.get(self.types.bound(ty)) else {
+            return None;
+        };
+        let method = table.field("__call")?;
+        let is_function = matches!(
+            self.types.get(self.types.expand(method)),
+            TypeData::Function(_)
+        );
+        is_function.then_some(method)
     }
 
     pub(super) fn results_of(

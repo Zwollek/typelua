@@ -1,4 +1,4 @@
-use super::{errors, expression_errors, expression_helps, passes, type_of};
+use super::{errors, expression_errors, expression_helps, passes, type_after, type_of};
 
 fn none() -> Vec<String> {
     Vec::new()
@@ -324,5 +324,65 @@ fn an_integer_variable_with_a_number_result_gets_help() {
     assert_eq!(
         errors("local elapsed = 0\nlocal dt: number = 0.5\nelapsed = elapsed + dt"),
         ["elapsed + dt: expected `integer`, found `number`"]
+    );
+}
+
+const VECTOR: &str = concat!(
+    "type Vector = {\n",
+    "  x: number,\n",
+    "  __add: (a: Vector, b: Vector) -> Vector,\n",
+    "  __mul: (a: Vector | number, b: Vector | number) -> Vector,\n",
+    "  __unm: (a: Vector) -> Vector,\n",
+    "  __lt: (a: Vector, b: Vector) -> boolean,\n",
+    "  __len: (a: Vector) -> number,\n",
+    "  __concat: (a: Vector | string, b: Vector | string) -> string,\n",
+    "}\n",
+    "local v = {} as Vector\n",
+);
+
+#[test]
+fn an_operator_calls_the_metamethod_of_a_table() {
+    assert_eq!(type_after(VECTOR, "v + v"), "Vector");
+    assert_eq!(type_after(VECTOR, "2 * v"), "Vector");
+    assert_eq!(type_after(VECTOR, "-v"), "Vector");
+    assert_eq!(type_after(VECTOR, "#v"), "number");
+    assert_eq!(type_after(VECTOR, "'v = ' .. v"), "string");
+}
+
+#[test]
+fn an_ordering_calls_lt_and_gives_a_boolean() {
+    assert_eq!(type_after(VECTOR, "v < v"), "boolean");
+    assert_eq!(type_after(VECTOR, "v > v"), "boolean");
+    assert_eq!(
+        errors(&format!("{VECTOR}local a = 1 > v")),
+        ["1: expected `Vector`, found `integer`"]
+    );
+    assert_eq!(
+        errors(&format!("{VECTOR}local a = v <= v")),
+        ["v <= v: cannot compare `Vector` with `Vector`"]
+    );
+}
+
+#[test]
+fn a_metamethod_checks_its_operands() {
+    assert_eq!(
+        errors(&format!("{VECTOR}local a = v + 1")),
+        ["1: expected `Vector`, found `integer`"]
+    );
+    assert_eq!(
+        errors(&format!("{VECTOR}local a: string = v + v")),
+        ["v + v: expected `string`, found `Vector`"]
+    );
+}
+
+#[test]
+fn a_table_without_the_metamethod_takes_no_operator() {
+    assert_eq!(
+        errors(&format!("{VECTOR}local a = v - 1")),
+        ["v: cannot use `-` on `Vector`"]
+    );
+    assert_eq!(
+        errors("local map: { [string]: (a: any, b: any) -> number } = {}\nlocal a = map + 1"),
+        ["map: cannot use `+` on `{ [string]: (any, any) -> number }`"]
     );
 }

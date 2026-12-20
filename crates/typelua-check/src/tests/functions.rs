@@ -445,3 +445,20 @@ fn a_function_value_can_be_passed_and_returned() {
 fn the_vararg_of_the_file_is_any() {
     passes("local a, b = ...\nlocal s: string = a\nprint(b)");
 }
+
+#[test]
+fn a_table_with_call_can_be_called() {
+    let source = "type Counter = { count: integer, __call: (self: Counter, step: integer) -> integer }\nlocal counter = {} as Counter\n";
+    assert_eq!(type_after(source, "counter(2)"), "integer");
+    assert_eq!(
+        errors(&format!("{source}counter('a')\ncounter()")),
+        [
+            "'a': expected `integer`, found `string`",
+            "counter(): expected 1 argument, found 0"
+        ]
+    );
+    assert_eq!(
+        errors("local point = { x = 1 }\npoint()"),
+        ["point: cannot call `{ x: integer }`"]
+    );
+}

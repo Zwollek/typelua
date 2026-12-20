@@ -1,0 +1,30 @@
+type Vector = {
+  x: number,
+  y: number,
+  __index: Vector,
+  __add: (a: Vector, b: Vector) -> Vector,
+  __mul: (a: Vector, scale: number) -> Vector,
+  __concat: (text: string, v: Vector) -> string,
+}
+
+local Vector = {} as Vector
+Vector.__index = Vector
+
+function Vector.new(x: number, y: number): Vector
+  return setmetatable({ x = x, y = y }, Vector)
+end
+
+function Vector.__add(a: Vector, b: Vector): Vector
+  return Vector.new(a.x + b.x, a.y + b.y)
+end
+
+function Vector.__mul(a: Vector, scale: number): Vector
+  return Vector.new(a.x * scale, a.y * scale)
+end
+
+function Vector.__concat(text: string, v: Vector): string
+  return text .. "(" .. v.x .. ", " .. v.y .. ")"
+end
+
+local moved = (Vector.new(1, 2) + Vector.new(3, 4)) * 2
+print("moved to " .. moved)
