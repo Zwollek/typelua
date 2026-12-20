@@ -8,8 +8,9 @@ mod operators;
 mod stdlib;
 mod tables;
 
-use crate::{CheckError, CheckErrorKind, check};
 use typelua_syntax::{lex, parse};
+
+use crate::{CheckError, CheckErrorKind, check};
 
 fn check_source(source: &str) -> Vec<CheckError> {
     let lexed = lex(source);

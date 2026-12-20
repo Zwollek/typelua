@@ -3,6 +3,7 @@
 mod erase;
 
 use core::fmt;
+
 use typelua_check::{CheckError, NoModules, Program};
 use typelua_syntax::{Span, lex, parse};
 
@@ -37,8 +38,6 @@ impl Compiler {
     }
 
     /// Compiles one file to Lua; an empty error list means a required module has errors.
-    // IMPORTANT
-    // - For 5.4, strip `global`.
     pub fn compile(&mut self, source: &str, path: &str) -> Result<String, Vec<Diagnostic>> {
         let lexed = lex(source);
         let parsed = parse(&lexed.tokens, source);
@@ -92,10 +91,10 @@ impl From<CheckError> for Diagnostic {
 }
 
 impl Diagnostic {
-    fn new(span: Span, kind: impl fmt::Display) -> Self {
+    fn new(span: Span, message: impl fmt::Display) -> Self {
         Self {
             span,
-            message: kind.to_string(),
+            message: message.to_string(),
             help: None,
         }
     }

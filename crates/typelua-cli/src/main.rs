@@ -10,7 +10,6 @@ use std::process::ExitCode;
 
 use clap::error::ErrorKind;
 use clap::{ColorChoice, CommandFactory, Parser, Subcommand};
-
 use typelua_compiler::{Compiler, Diagnostic};
 
 use line_index::LineIndex;
@@ -153,7 +152,6 @@ struct Session {
 }
 
 impl Session {
-    // Reads and compiles one file, printing its errors.
     fn compile_file(&mut self, path: &Path) -> Option<String> {
         let name = if is_stdin(path) {
             "<stdin>".to_owned()

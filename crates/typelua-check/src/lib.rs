@@ -9,9 +9,10 @@ mod types;
 pub use checker::modules::{FileErrors, ModuleLoader, NoModules, SourceFile};
 pub use error::{CheckError, CheckErrorKind};
 
+use typelua_syntax::ast::Chunk;
+
 use checker::Checker;
 use checker::modules::Modules;
-use typelua_syntax::ast::Chunk;
 use types::TypeTable;
 
 /// What checking one file found.

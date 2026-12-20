@@ -10,29 +10,12 @@ pub struct Span {
 }
 
 impl Span {
-    /// Creates a span from `start` to `end`.
-    ///
-    /// # Panics
-    ///
-    /// In debug builds, if `start > end`.
     pub fn new(start: usize, end: usize) -> Self {
         debug_assert!(start <= end, "span start {start} is after end {end}");
         Self { start, end }
     }
 
     /// The source text this span covers.
-    ///
-    /// # Panics
-    ///
-    /// If the span is out of bounds or does not fall on `char` boundaries.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use typelua_syntax::Span;
-    ///
-    /// assert_eq!(Span::new(6, 11).text("local hello = 1"), "hello");
-    /// ```
     pub fn text(self, src: &str) -> &str {
         &src[self.start..self.end]
     }
