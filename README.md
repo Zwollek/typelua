@@ -66,7 +66,6 @@ error: no field `radus` in `{ kind: "circle", radius: number }`
 - Classes through metatables, including operators like `__add` and `__call`
 - A typed standard library
 - Modules with `require`, `export type` and `.d.tlua` declaration files
-- Output that keeps the line numbers of the source
 
 ## Install
 
