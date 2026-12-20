@@ -16,4 +16,6 @@ label = 404
 local result
 print(result)
 
-print(port, state, origin, points, elapsed, label)
+local size = "12" as integer
+
+print(port, state, origin, points, elapsed, label, size)

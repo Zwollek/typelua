@@ -5,7 +5,9 @@ use typelua_syntax::ast::{BinaryOperator, Expression, ExpressionKind};
 
 use super::Checker;
 use super::annotations::string_value;
+use super::builtins::Builtin;
 use super::functions::{Own, Usage};
+use super::narrow::unparenthesized;
 use crate::error::CheckErrorKind;
 use crate::relations::is_assignable;
 use crate::types::{TypeData, TypeId};
@@ -43,8 +45,9 @@ impl Checker<'_> {
             ExpressionKind::Name => self.read(expression.span),
             ExpressionKind::Parenthesized(inner) => self.infer(inner),
             ExpressionKind::Cast { value, target } => {
-                self.cast_value(value);
-                self.resolve(&target.value)
+                let to = self.resolve(&target.value);
+                self.cast(value, to, expression.span);
+                to
             }
             ExpressionKind::Function(body) => self.function(body, None, None, Own::Nothing),
             ExpressionKind::Unary { operator, operand } => self.unary(*operator, operand),
@@ -69,6 +72,36 @@ impl Checker<'_> {
             ExpressionKind::Vararg => self.vararg(),
             ExpressionKind::Error => TypeId::ERROR,
         }
+    }
+
+    fn cast(&mut self, value: &Expression, to: TypeId, span: Span) {
+        let value = unparenthesized(value);
+        let from = match &value.kind {
+            // A module without a file is what the cast says.
+            ExpressionKind::Call { callee, arguments }
+                if arguments.len() == 1 && self.builtin(callee) == Some(Builtin::Require) =>
+            {
+                self.check(&arguments[0], TypeId::STRING);
+                return;
+            }
+            ExpressionKind::String if self.expects_literal(to) => {
+                self.types.literal(string_value(self.text(value.span)))
+            }
+            // The other fields can come later.
+            ExpressionKind::Table { fields } => self.table_expecting(fields, to).0,
+            _ => self.infer(value),
+        };
+        if is_assignable(self.types, from, to) || is_assignable(self.types, to, from) {
+            return;
+        }
+        let from = self.types.widen(from);
+        let to = self.display(to);
+        let kind = CheckErrorKind::Cast {
+            from: self.display(from),
+            to: to.clone(),
+        };
+        let help = format!("when this is meant, cast to `any` first: `as any as {to}`");
+        self.error_with_help(kind, span, help);
     }
 
     pub(super) fn infer_all(&mut self, expressions: &[Expression]) {

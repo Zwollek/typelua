@@ -10,7 +10,7 @@ TypeLua was created for fun and is not meant for production. This page lists wha
 - **Narrowing survives function calls.** A call that changes a narrowed variable does not reset what the checker knows.
 - **Incomplete tables can be used early.** `local t: T = {}` is fine when the missing fields are assigned before the block ends, but the table can be read before that.
 - **`setmetatable` is trusted.** The fields of the object are not checked for completeness, and a table is believed to have a metamethod when its type declares one.
-- **Casts are not checked.** `value as T` is accepted for any two types.
+- **Casts are trusted.** `value as T` only needs one of the two types to fit the other.
 - **Globals are per file.** The type of a global is taken from its declaration in the same file.
 
 ## Not supported

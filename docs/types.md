@@ -121,13 +121,29 @@ Types and values have separate names, so `type Point` and `local Point` can live
 
 ## Casts
 
-`value as T` tells the checker to treat a value as `T`. Nothing is checked and nothing happens at run time.
+`value as T` tells the checker to treat a value as `T`. Nothing happens at run time.
 
 ```lua
 local port = tonumber(os.getenv("PORT")) as integer
-local config = { port = port } as { port: integer, host: string? }
+local config = { port = port } as { port: integer, host: string }
 
 print(config.port + 1)
+```
+
+One of the two types has to fit the other, so a cast cannot turn a `string` into a `number`. A table written in a cast can leave fields out.
+
+```lua
+local size = "12" as integer
+```
+
+```text
+error: cannot cast `string` to `integer`
+ --> size.tlua:1:14
+  |
+1 | local size = "12" as integer
+  |              ^^^^^^^^^^^^^^^
+  |
+  = help: when this is meant, cast to `any` first: `as any as integer`
 ```
 
 Examples: [`aliases.tlua`](../examples/aliases.tlua), [`casts.tlua`](../examples/casts.tlua), [`unions.tlua`](../examples/unions.tlua).

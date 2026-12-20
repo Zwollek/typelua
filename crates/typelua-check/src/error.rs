@@ -31,6 +31,9 @@ pub enum CheckErrorKind {
     /// Two values can never be equal or have no order.
     Comparison { left: String, right: String },
 
+    /// A cast between two types where neither fits the other.
+    Cast { from: String, to: String },
+
     /// A value that is not a function is called.
     NotCallable(String),
 
@@ -126,6 +129,7 @@ impl fmt::Display for CheckErrorKind {
             Self::Comparison { left, right } => {
                 write!(f, "cannot compare `{left}` with `{right}`")
             }
+            Self::Cast { from, to } => write!(f, "cannot cast `{from}` to `{to}`"),
             Self::NotCallable(callee) => write!(f, "cannot call `{callee}`"),
             Self::Count { expected, found } => write!(f, "expected {expected}, found {found}"),
             Self::RecursiveFunction => f.write_str("recursive function needs a result type"),

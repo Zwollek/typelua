@@ -199,14 +199,46 @@ fn a_constant_without_a_value_is_nil() {
 
 #[test]
 fn a_cast_gives_the_written_type() {
-    passes("local x = 'a' as number\nlocal n: number = x");
+    passes("local x = 1.5 as integer\nlocal n: integer = x");
     assert_eq!(
-        errors("local x = 1 as string\nlocal n: number = x"),
-        ["x: expected `number`, found `string`"]
+        errors("local x = 'a' as any as number\nlocal s: string = x"),
+        ["x: expected `string`, found `number`"]
     );
     assert_eq!(
         errors("local x = y as number"),
         ["y: undefined variable `y`"]
+    );
+}
+
+#[test]
+fn a_cast_needs_one_type_to_fit_the_other() {
+    passes("local n: number? = 1\nlocal i = n as integer");
+    passes("type Shape = 'circle' | 'square'\nlocal s = 'circle' as Shape");
+    assert_eq!(
+        errors("local x = 'a' as number"),
+        ["'a' as number: cannot cast `string` to `number`"]
+    );
+    assert_eq!(
+        errors("type Shape = 'circle' | 'square'\nlocal s = 'circl' as Shape"),
+        ["'circl' as Shape: cannot cast `\"circl\"` to `Shape`"]
+    );
+    assert_eq!(
+        helps("local x = true as string"),
+        ["when this is meant, cast to `any` first: `as any as string`"]
+    );
+}
+
+#[test]
+fn a_cast_checks_the_fields_of_a_table_it_is_given() {
+    let point = "type Point = { x: number, y: number }\n";
+    passes(&format!("{point}local p = {{ x = 1 }} as Point"));
+    assert_eq!(
+        errors(&format!("{point}local p = {{ x = 'a' }} as Point")),
+        ["'a': expected `number`, found `string`"]
+    );
+    assert_eq!(
+        errors(&format!("{point}local p = {{ z = 1 }} as Point")),
+        ["z: no field `z` in `Point`"]
     );
 }
 

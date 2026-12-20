@@ -7,7 +7,6 @@ use typelua_syntax::{Span, lex, parse};
 
 use super::Checker;
 use super::annotations::string_value;
-use super::builtins::Builtin;
 use super::narrow::unparenthesized;
 use crate::error::{CheckError, CheckErrorKind};
 use crate::types::{AliasId, TypeId, TypeTable};
@@ -239,17 +238,6 @@ impl Checker<'_> {
                 Some(TypeId::ERROR)
             }
         }
-    }
-
-    pub(super) fn cast_value(&mut self, value: &Expression) {
-        if let ExpressionKind::Call { callee, arguments } = &unparenthesized(value).kind
-            && let [argument] = arguments.as_slice()
-            && self.builtin(callee) == Some(Builtin::Require)
-        {
-            self.check(argument, TypeId::STRING);
-            return;
-        }
-        self.infer(value);
     }
 
     pub(super) fn module_type(
