@@ -43,6 +43,16 @@ fn parses_nil_and_string_literals() {
 }
 
 #[test]
+fn parses_true_and_false() {
+    assert_eq!(ty("true"), "true");
+    assert_eq!(ty("false?"), "false?");
+    assert_eq!(
+        ty("{ ok: true } | { ok: false }"),
+        "{ok: true} | {ok: false}"
+    );
+}
+
+#[test]
 fn parses_type_arguments() {
     assert_eq!(ty("Box<T>"), "Box<T>");
     assert_eq!(ty("Map<string, {number}>"), "Map<string, {number}>");

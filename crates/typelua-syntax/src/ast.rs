@@ -305,6 +305,8 @@ pub struct TypeExpression {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypeExpressionKind {
     Nil,
+    True,
+    False,
     /// `"open"`.
     String,
     /// `number`, `geometry.Point` or `Box<T>`.

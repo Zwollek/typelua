@@ -1,0 +1,15 @@
+type Result = { ok: true, value: number } | { ok: false, message: string }
+
+local function divide(a: number, b: number): Result
+  if b == 0 then
+    return { ok = false, message = "division by zero" }
+  end
+  return { ok = true, value = a / b }
+end
+
+local result = divide(10, 4)
+if result.ok then
+  print(result.value)
+else
+  print(result.message)
+end

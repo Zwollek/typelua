@@ -369,11 +369,15 @@ impl<'a> Checker<'a> {
     // `kind = "rect"` rules out a member with `kind: "circle"`.
     fn is_possible(&mut self, value: &Expression, ty: TypeId) -> bool {
         let value = unparenthesized(value);
-        if value.kind != ExpressionKind::String || !self.expects_literal(ty) {
-            return true;
-        }
-        let literal = self.types.literal(string_value(self.text(value.span)));
-        is_assignable(self.types, literal, ty)
+        let found = match value.kind {
+            ExpressionKind::String if self.expects_literal(ty) => {
+                self.types.literal(string_value(self.text(value.span)))
+            }
+            ExpressionKind::True if self.expects_half(ty) => TypeId::TRUE,
+            ExpressionKind::False if self.expects_half(ty) => TypeId::FALSE,
+            _ => return true,
+        };
+        is_assignable(self.types, found, ty)
     }
 
     pub(super) fn empty_table(&mut self, expression: &Expression) -> Option<&'a [u8]> {

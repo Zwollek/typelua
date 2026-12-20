@@ -665,3 +665,26 @@ fn a_misspelled_field_is_not_also_missing() {
     let source = format!("{POINT}local p: Point = {{ x = 1, yy = 2 }}");
     assert_eq!(errors(&source), ["yy: no field `yy` in `Point`"]);
 }
+
+#[test]
+fn true_and_false_tag_a_union() {
+    let result = "type Result = { ok: true, value: string } | { ok: false, message: string }\n";
+    passes(&format!(
+        "{result}local function f(r: Result): string\n  if r.ok then return r.value end\n  return r.message\nend"
+    ));
+    passes(&format!(
+        "{result}local function f(r: Result): string\n  if not r.ok then return r.message end\n  return r.value\nend"
+    ));
+    passes(&format!(
+        "{result}local a: Result = {{ ok = true, value = 'x' }}\nlocal b: Result = {{ ok = false, message = 'x' }}"
+    ));
+    assert_eq!(
+        errors(&format!(
+            "{result}local function f(r: Result): string\n  if r.ok then return r.message end\n  return r.value\nend"
+        )),
+        [
+            "message: no field `message` in `{ ok: true, value: string }`",
+            "value: no field `value` in `{ ok: false, message: string }`"
+        ]
+    );
+}

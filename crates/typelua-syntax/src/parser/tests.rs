@@ -275,7 +275,10 @@ fn show_types(types: &[TypeExpression], source: &str) -> Vec<String> {
 /// `{ x : number }` gives `{x: number}`.
 pub(super) fn show_type(value: &TypeExpression, source: &str) -> String {
     match &value.kind {
-        TypeExpressionKind::Nil | TypeExpressionKind::String => value.span.text(source).to_string(),
+        TypeExpressionKind::Nil
+        | TypeExpressionKind::True
+        | TypeExpressionKind::False
+        | TypeExpressionKind::String => value.span.text(source).to_string(),
         TypeExpressionKind::Name { path, arguments } => {
             let path: Vec<&str> = path.iter().map(|name| name.span.text(source)).collect();
             let mut text = path.join(".");

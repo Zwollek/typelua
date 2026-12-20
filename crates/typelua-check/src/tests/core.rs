@@ -1,4 +1,4 @@
-use super::{errors, helps, passes};
+use super::{errors, helps, passes, type_after};
 
 #[test]
 fn literals_have_their_types() {
@@ -518,4 +518,18 @@ fn an_undeclared_parameter_stays_quiet_in_the_body() {
 #[test]
 fn global_star_names_are_any() {
     passes("global *\nlocal n: number = anything\nanything = 'a'");
+}
+
+#[test]
+fn true_and_false_are_types() {
+    passes("local yes: true = true\nlocal no: false = false\nlocal flag: boolean = yes");
+    assert_eq!(
+        errors("local yes: true = false"),
+        ["false: expected `true`, found `false`"]
+    );
+    assert_eq!(
+        errors("local b: boolean = true\nlocal no: false = b"),
+        ["b: expected `false`, found `boolean`"]
+    );
+    assert_eq!(type_after("local both: true | false", "both"), "boolean");
 }

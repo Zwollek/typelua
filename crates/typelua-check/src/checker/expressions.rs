@@ -194,6 +194,19 @@ impl Checker<'_> {
         }
     }
 
+    pub(super) fn expects_half(&self, expected: TypeId) -> bool {
+        let is_half = |id: TypeId| {
+            matches!(
+                self.types.get(self.types.expand(id)),
+                TypeData::True | TypeData::False
+            )
+        };
+        match self.types.get(self.types.expand(expected)) {
+            TypeData::Union(members) => members.iter().any(|&member| is_half(member)),
+            _ => is_half(expected),
+        }
+    }
+
     pub(super) fn mismatch(
         &mut self,
         span: Span,
@@ -201,8 +214,12 @@ impl Checker<'_> {
         found: TypeId,
         help: Option<String>,
     ) {
-        // Messages say `boolean`, not `true`.
-        let found = self.types.widen(found);
+        // Messages say `boolean`, not `true`, unless `true` is expected.
+        let found = if self.expects_half(expected) {
+            found
+        } else {
+            self.types.widen(found)
+        };
         let kind = CheckErrorKind::Mismatch {
             expected: self.display(expected),
             found: self.display(found),

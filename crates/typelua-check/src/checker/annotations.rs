@@ -223,6 +223,8 @@ impl<'a> Checker<'a> {
     pub(super) fn resolve(&mut self, expression: &TypeExpression) -> TypeId {
         match &expression.kind {
             TypeExpressionKind::Nil => TypeId::NIL,
+            TypeExpressionKind::True => TypeId::TRUE,
+            TypeExpressionKind::False => TypeId::FALSE,
             TypeExpressionKind::String => {
                 self.types.literal(string_value(self.text(expression.span)))
             }

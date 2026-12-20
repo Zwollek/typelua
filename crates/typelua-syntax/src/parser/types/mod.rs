@@ -129,6 +129,14 @@ impl Parser<'_> {
                 self.advance();
                 TypeExpressionKind::Nil
             }
+            TokenKind::True => {
+                self.advance();
+                TypeExpressionKind::True
+            }
+            TokenKind::False => {
+                self.advance();
+                TypeExpressionKind::False
+            }
             TokenKind::String => {
                 self.advance();
                 TypeExpressionKind::String
