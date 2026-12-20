@@ -11,7 +11,7 @@ resolver = "2"
 edition = "2024"
 authors = ["Zwollek"]
 license = "MIT"
-repository = "https://github.com/Zwollek/TypeLua"
+repository = "https://github.com/Zwollek/typelua"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -5,8 +5,8 @@
 Typelua is built from source and needs Rust 1.85 or newer.
 
 ```sh
-git clone https://github.com/Zwollek/TypeLua
-cd TypeLua
+git clone https://github.com/Zwollek/typelua
+cd typelua
 cargo install --path crates/typelua-cli
 ```
 
