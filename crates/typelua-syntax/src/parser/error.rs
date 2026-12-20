@@ -63,9 +63,7 @@ impl fmt::Display for ParseErrorKind {
             Self::ExpectedType => f.write_str("expected type"),
             Self::MultipleIndexers => f.write_str("a table type can have only one indexer"),
             Self::ExpectedArguments => f.write_str("expected arguments after method name"),
-            Self::ExpectedAssignmentOrCall => {
-                f.write_str("syntax error, expected assignment or function call")
-            }
+            Self::ExpectedAssignmentOrCall => f.write_str("expected assignment or function call"),
             Self::InvalidAssignmentTarget => f.write_str("cannot assign to this expression"),
             Self::UnknownAttribute => f.write_str("unknown attribute"),
             Self::MultipleCloseVariables => {
