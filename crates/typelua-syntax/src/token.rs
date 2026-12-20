@@ -94,7 +94,7 @@ pub enum TokenKind {
     DotDot,
     DotDotDot,
 
-    // TypeLua punctuation and operators
+    // Typelua punctuation and operators
     Question,
     Arrow,
 }

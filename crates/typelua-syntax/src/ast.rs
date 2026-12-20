@@ -1,4 +1,4 @@
-//! Abstract syntax tree for TypeLua.
+//! Abstract syntax tree for Typelua.
 
 use crate::Span;
 

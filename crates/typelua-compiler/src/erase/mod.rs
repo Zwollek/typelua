@@ -1,4 +1,4 @@
-//! Removal of types from TypeLua source.
+//! Removal of types from Typelua source.
 
 use typelua_syntax::ast::{
     Block, Chunk, Expression, ExpressionKind, FunctionBody, Statement, StatementKind,

@@ -5,7 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Lexer, parser, AST, and syntax utilities for TypeLua"
+description = "Lexer, parser, AST, and syntax utilities for Typelua"
 
 [lints]
 workspace = true

@@ -21,7 +21,7 @@ end
 local point = { x = 1, y = 2, [3] = "three" }
 
 print(repeat_char("-", width))
-print(("TypeLua %s"):format(VERSION), width * height)
+print(("Typelua %s"):format(VERSION), width * height)
 print(sum(1, 2, 3), point.x + point.y)
 
 -- print(undefined_name)

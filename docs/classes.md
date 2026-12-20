@@ -1,6 +1,6 @@
 # Classes
 
-TypeLua has no class syntax. A class is the usual Lua pattern: a table whose `__index` points to itself, used as a metatable.
+Typelua has no class syntax. A class is the usual Lua pattern: a table whose `__index` points to itself, used as a metatable.
 
 ## A class
 

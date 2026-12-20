@@ -1,4 +1,4 @@
-//! Lexer for TypeLua
+//! Lexer for Typelua
 
 mod error;
 

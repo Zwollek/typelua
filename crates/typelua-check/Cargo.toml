@@ -5,7 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Name resolution and type checking for TypeLua"
+description = "Name resolution and type checking for Typelua"
 
 [lints]
 workspace = true

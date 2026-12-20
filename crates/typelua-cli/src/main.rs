@@ -28,8 +28,8 @@ const MAX_ERRORS: usize = 100;
 #[command(
     name = "typelua",
     version,
-    about = "Compile TypeLua to Lua",
-    long_about = "TypeLua is a statically typed Lua language that compiles .tlua files to .lua",
+    about = "Compile Typelua to Lua",
+    long_about = "Typelua is a statically typed Lua language that compiles .tlua files to .lua",
     after_help = EXAMPLES,
     arg_required_else_help = true
 )]
@@ -251,7 +251,7 @@ fn color_choice(choice: ColorChoice) -> anstream::ColorChoice {
 fn install_panic_hook() {
     std::panic::set_hook(Box::new(|info| {
         eprintln!("error: internal compiler error: {info}");
-        eprintln!("note: this is a bug in TypeLua.");
+        eprintln!("note: this is a bug in Typelua.");
     }));
 }
 

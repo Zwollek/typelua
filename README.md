@@ -1,12 +1,12 @@
-# TypeLua
+# Typelua
 
 > **Status:** This project was created for fun. It is not meant for production.
 
-TypeLua is a typed language that compiles to Lua. It checks `.tlua` files and writes plain Lua 5.4 or 5.5 code with the types removed.
+Typelua is a typed language that compiles to Lua. It checks `.tlua` files and writes plain Lua 5.4 or 5.5 code with the types removed.
 
 ## Relation to Lua
 
-TypeLua is an independent project. It is not affiliated with or endorsed by Lua.org or PUC-Rio, and it contains no code from the Lua distribution. [Lua](https://www.lua.org) is designed and maintained at PUC-Rio and is distributed under the MIT license.
+Typelua is an independent project. It is not affiliated with or endorsed by Lua.org or PUC-Rio, and it contains no code from the Lua distribution. [Lua](https://www.lua.org) is designed and maintained at PUC-Rio and is distributed under the MIT license.
 
 ## Example
 
@@ -70,7 +70,7 @@ error: no field `radus` in `{ kind: "circle", radius: number }`
 
 ## Install
 
-TypeLua is built from source and needs Rust 1.85 or newer.
+Typelua is built from source and needs Rust 1.85 or newer.
 
 ```sh
 git clone https://github.com/Zwollek/TypeLua

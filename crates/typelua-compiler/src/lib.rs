@@ -1,4 +1,4 @@
-//! Compiler from TypeLua to Lua.
+//! Compiler from Typelua to Lua.
 
 mod erase;
 
@@ -75,7 +75,7 @@ impl Compiler {
     }
 }
 
-/// Compiles TypeLua source that requires no other file.
+/// Compiles Typelua source that requires no other file.
 pub fn compile(source: &str) -> Result<String, Vec<Diagnostic>> {
     Compiler::new(Box::new(NoModules)).compile(source, "")
 }

@@ -1,6 +1,6 @@
 # Limitations
 
-TypeLua was created for fun and is not meant for production. This page lists what the checker accepts although it can fail at run time, and what is not there yet.
+Typelua was created for fun and is not meant for production. This page lists what the checker accepts although it can fail at run time, and what is not there yet.
 
 ## Known holes
 

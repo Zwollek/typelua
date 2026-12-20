@@ -2,7 +2,7 @@
 
 ## Install
 
-TypeLua is built from source and needs Rust 1.85 or newer.
+Typelua is built from source and needs Rust 1.85 or newer.
 
 ```sh
 git clone https://github.com/Zwollek/TypeLua
@@ -63,7 +63,7 @@ A file with errors is not built.
 
 ## What to expect
 
-TypeLua is strict. A plain Lua file usually needs a few annotations before it passes:
+Typelua is strict. A plain Lua file usually needs a few annotations before it passes:
 
 - every function parameter needs a type
 - a name must be declared before it is used

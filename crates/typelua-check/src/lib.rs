@@ -1,4 +1,4 @@
-//! Name and type checks for TypeLua.
+//! Name and type checks for Typelua.
 
 mod checker;
 mod error;

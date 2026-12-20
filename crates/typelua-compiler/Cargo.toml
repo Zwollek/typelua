@@ -5,7 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Compiler from TypeLua to Lua"
+description = "Compiler from Typelua to Lua"
 
 [lints]
 workspace = true

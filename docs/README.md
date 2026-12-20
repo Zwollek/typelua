@@ -1,6 +1,6 @@
-# TypeLua documentation
+# Typelua documentation
 
-TypeLua is a typed language that compiles to Lua. It uses the syntax of Lua 5.4 and 5.5 with type annotations added. The checker reports type errors in `.tlua` files, and the compiler writes plain Lua with the types removed.
+Typelua is a typed language that compiles to Lua. It uses the syntax of Lua 5.4 and 5.5 with type annotations added. The checker reports type errors in `.tlua` files, and the compiler writes plain Lua with the types removed.
 
 > **Status:** This project was created for fun. It is not meant for production. See [Limitations](limitations.md).
 

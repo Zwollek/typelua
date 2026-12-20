@@ -5,7 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Command line interface for the TypeLua compiler."
+description = "Command line interface for the Typelua compiler."
 
 [[bin]]
 name = "typelua"

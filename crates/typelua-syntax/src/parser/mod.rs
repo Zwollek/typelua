@@ -1,4 +1,4 @@
-//! Parser for TypeLua.
+//! Parser for Typelua.
 
 mod error;
 mod types;
