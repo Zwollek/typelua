@@ -178,7 +178,7 @@ impl Checker<'_> {
         let chosen = self.chosen(generics, &inference.candidates, Some(open));
         for given in inference.given {
             let wanted = self.types.substitute(given.wanted, &chosen);
-            if !is_assignable(&self.types, given.found, wanted) {
+            if !is_assignable(self.types, given.found, wanted) {
                 self.mismatch(given.span, wanted, given.found, None);
             }
         }
@@ -196,7 +196,7 @@ impl Checker<'_> {
         // `{T}` as `{any}`.
         let any: Vec<(TypeId, TypeId)> = generics.iter().map(|&ty| (ty, TypeId::ANY)).collect();
         let shape = self.types.substitute(wanted, &any);
-        if !is_assignable(&self.types, found, shape) {
+        if !is_assignable(self.types, found, shape) {
             self.mismatch(span, wanted, found, None);
             inference.has_failed = true;
             return;
@@ -229,11 +229,11 @@ impl Checker<'_> {
                 .collect();
             let widest = own.iter().copied().find(|&candidate| {
                 own.iter()
-                    .all(|&other| is_assignable(&self.types, other, candidate))
+                    .all(|&other| is_assignable(self.types, other, candidate))
             });
             let constraint = self.types.constraint(parameter);
             let ty = match (widest.or(own.first().copied()), constraint) {
-                (Some(ty), Some(constraint)) if !is_assignable(&self.types, ty, constraint) => {
+                (Some(ty), Some(constraint)) if !is_assignable(self.types, ty, constraint) => {
                     Some(constraint)
                 }
                 (Some(ty), _) => Some(ty),
@@ -354,7 +354,7 @@ impl Checker<'_> {
         for member in members {
             let is_taken = taken
                 .iter()
-                .any(|&taken| is_assignable(&self.types, member, taken));
+                .any(|&taken| is_assignable(self.types, member, taken));
             if !is_taken {
                 kept.push(member);
             }

@@ -125,7 +125,7 @@ impl<'a> Checker<'a> {
                 name,
                 generics,
                 value,
-                ..
+                is_exported,
             } = &statement.kind
             else {
                 continue;
@@ -146,6 +146,16 @@ impl<'a> Checker<'a> {
             let alias = self.types.add_alias(self.name(name.span), parameters);
             self.scopes.declare_type(text, TypeName::Alias(alias));
             declared.push((alias, generics, value, name.span));
+            if !is_exported {
+                continue;
+            }
+            if self.scopes.is_file_level() {
+                self.exports.push((self.name(name.span), alias));
+            } else {
+                // The word `export`.
+                let start = statement.span.start;
+                self.error(CheckErrorKind::NestedExport, Span::new(start, start + 6));
+            }
         }
 
         for &(alias, generics, value, _) in &declared {
@@ -221,9 +231,8 @@ impl<'a> Checker<'a> {
                     .iter()
                     .map(|argument| self.resolve(argument))
                     .collect();
-                // A dotted name is a type of a required module.
                 if path.len() > 1 {
-                    return TypeId::ERROR;
+                    return self.module_type(path, arguments, expression.span);
                 }
                 self.resolve_name(path[0].span, arguments, expression.span)
             }
@@ -270,41 +279,53 @@ impl<'a> Checker<'a> {
 
     fn resolve_name(&mut self, name: Span, arguments: Vec<TypeId>, whole: Span) -> TypeId {
         let text = self.text(name);
-        let (id, expected) = match self.scopes.type_name(text) {
-            Some(TypeName::Alias(alias)) => {
-                let expected = self.types.alias(alias).parameters.len();
-                if arguments.len() == expected {
-                    let parameters = self.types.alias(alias).parameters.clone();
-                    for (parameter, &argument) in parameters.into_iter().zip(&arguments) {
-                        if let Some(constraint) = self.types.constraint(parameter)
-                            && !is_assignable(&self.types, argument, constraint)
-                        {
-                            self.mismatch(whole, constraint, argument, None);
-                        }
-                    }
-                    return self.types.named(alias, arguments);
-                }
-                (TypeId::ERROR, expected)
-            }
-            Some(TypeName::Parameter(id)) => (id, 0),
+        let id = match self.scopes.type_name(text) {
+            Some(TypeName::Alias(alias)) => return self.alias_type(alias, arguments, whole),
+            Some(TypeName::Parameter(id)) => id,
             None => match built_in(text) {
-                Some(id) => (id, 0),
+                Some(id) => id,
                 None => {
                     self.error(CheckErrorKind::UnknownType(self.name(name)), name);
                     return TypeId::ERROR;
                 }
             },
         };
-        if arguments.len() != expected {
+        if !arguments.is_empty() {
             let kind = CheckErrorKind::TypeArguments {
                 name: self.name(name),
-                expected,
+                expected: 0,
                 found: arguments.len(),
             };
             self.error(kind, whole);
             return TypeId::ERROR;
         }
         id
+    }
+
+    pub(super) fn alias_type(
+        &mut self,
+        alias: AliasId,
+        arguments: Vec<TypeId>,
+        whole: Span,
+    ) -> TypeId {
+        let parameters = self.types.alias(alias).parameters.clone();
+        if arguments.len() != parameters.len() {
+            let kind = CheckErrorKind::TypeArguments {
+                name: self.types.alias(alias).name.clone(),
+                expected: parameters.len(),
+                found: arguments.len(),
+            };
+            self.error(kind, whole);
+            return TypeId::ERROR;
+        }
+        for (parameter, &argument) in parameters.into_iter().zip(&arguments) {
+            if let Some(constraint) = self.types.constraint(parameter)
+                && !is_assignable(self.types, argument, constraint)
+            {
+                self.mismatch(whole, constraint, argument, None);
+            }
+        }
+        self.types.named(alias, arguments)
     }
 
     fn resolve_function(&mut self, function: &FunctionTypeExpression) -> TypeId {

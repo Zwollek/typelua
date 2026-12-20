@@ -620,7 +620,7 @@ impl<'a> Checker<'a> {
         for &member in members {
             if found
                 .iter()
-                .any(|&one| is_assignable(&self.types, one, member))
+                .any(|&one| is_assignable(self.types, one, member))
             {
                 kept.push(member);
             }

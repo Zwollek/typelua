@@ -2,6 +2,7 @@
 
 use typelua_syntax::Span;
 
+use crate::checker::modules::ModuleId;
 use crate::types::{AliasId, TypeId};
 
 #[derive(Clone, Default)]
@@ -52,6 +53,7 @@ pub(crate) enum TypeName {
 struct Scope<'a> {
     variables: Vec<Variable<'a>>,
     types: Vec<(&'a [u8], TypeName)>,
+    modules: Vec<(&'a [u8], Option<ModuleId>)>,
     global_star: Option<bool>,
     labels: Vec<(&'a [u8], usize)>,
 }
@@ -147,6 +149,25 @@ impl<'a> Scopes<'a> {
         }
     }
 
+    pub(crate) fn library(&self) -> Vec<(Span, TypeId)> {
+        let mut names = Vec::new();
+        for variable in self
+            .scopes
+            .first()
+            .iter()
+            .flat_map(|scope| &scope.variables)
+        {
+            if let Some(ty) = variable.ty {
+                names.push((variable.span, ty));
+            }
+        }
+        names
+    }
+
+    pub(crate) fn is_file_level(&self) -> bool {
+        self.scopes.len() == 2
+    }
+
     pub(crate) fn standard(&self, name: &[u8]) -> Option<TypeId> {
         let library = self.scopes.first()?;
         let variable = library
@@ -197,6 +218,19 @@ impl<'a> Scopes<'a> {
             .flat_map(|scope| scope.types.iter().rev())
             .find(|(declared, _)| *declared == name)
             .map(|&(_, type_name)| type_name)
+    }
+
+    pub(crate) fn declare_module(&mut self, name: &'a [u8], module: Option<ModuleId>) {
+        self.current().modules.push((name, module));
+    }
+
+    pub(crate) fn module(&self, name: &[u8]) -> Option<Option<ModuleId>> {
+        self.scopes
+            .iter()
+            .rev()
+            .flat_map(|scope| scope.modules.iter().rev())
+            .find(|(declared, _)| *declared == name)
+            .map(|&(_, module)| module)
     }
 
     pub(crate) fn is_type_in_block(&self, name: &[u8]) -> bool {

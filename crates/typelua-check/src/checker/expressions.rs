@@ -43,7 +43,7 @@ impl Checker<'_> {
             ExpressionKind::Name => self.read(expression.span),
             ExpressionKind::Parenthesized(inner) => self.infer(inner),
             ExpressionKind::Cast { value, target } => {
-                self.infer(value);
+                self.cast_value(value);
                 self.resolve(&target.value)
             }
             ExpressionKind::Function(body) => self.function(body, None, None, Own::Nothing),
@@ -113,7 +113,7 @@ impl Checker<'_> {
 
     pub(super) fn fits(&mut self, expression: &Expression, expected: TypeId) -> Option<TypeId> {
         let found = self.infer_expecting(expression, expected);
-        if is_assignable(&self.types, found, expected) {
+        if is_assignable(self.types, found, expected) {
             None
         } else {
             Some(found)

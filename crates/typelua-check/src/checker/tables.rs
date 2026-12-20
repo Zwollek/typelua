@@ -36,9 +36,7 @@ impl<'a> Checker<'a> {
         match self.types.get(expanded) {
             TypeData::Any | TypeData::Error => Some(expanded),
             TypeData::Table(table) => table.field(name).or(match table.indexer {
-                Some((key, value)) if is_assignable(&self.types, TypeId::STRING, key) => {
-                    Some(value)
-                }
+                Some((key, value)) if is_assignable(self.types, TypeId::STRING, key) => Some(value),
                 _ => None,
             }),
             // Every member must have the field.
@@ -64,7 +62,7 @@ impl<'a> Checker<'a> {
         match self.types.get(expanded) {
             TypeData::Any | TypeData::Error => Some(expanded),
             TypeData::Table(table) => match table.indexer {
-                Some((wanted, value)) if is_assignable(&self.types, key, wanted) => Some(value),
+                Some((wanted, value)) if is_assignable(self.types, key, wanted) => Some(value),
                 _ => None,
             },
             TypeData::Union(members) => {
@@ -100,7 +98,7 @@ impl<'a> Checker<'a> {
 
     fn not_indexable(&mut self, ty: TypeId, object: Span) {
         let kind = CheckErrorKind::NotIndexable(self.display(ty));
-        let is_optional = ty != TypeId::NIL && is_assignable(&self.types, TypeId::NIL, ty);
+        let is_optional = ty != TypeId::NIL && is_assignable(self.types, TypeId::NIL, ty);
         if is_optional {
             let help = "this value can be `nil`; check for `nil` first".to_string();
             self.error_with_help(kind, object, help);
@@ -290,7 +288,7 @@ impl<'a> Checker<'a> {
                     let is_last = index + 1 == fields.len();
                     if is_last && let Some(spread) = self.results_of(value, Some(element)) {
                         for ty in spread.types.into_iter().chain(spread.rest) {
-                            if !is_assignable(&self.types, ty, element) {
+                            if !is_assignable(self.types, ty, element) {
                                 self.mismatch(value.span, element, ty, None);
                             }
                         }
@@ -312,7 +310,7 @@ impl<'a> Checker<'a> {
         }
         for (name, ty) in table.fields {
             // A field that takes `nil` can be left out.
-            if !given.contains(&name) && !is_assignable(&self.types, TypeId::NIL, ty) {
+            if !given.contains(&name) && !is_assignable(self.types, TypeId::NIL, ty) {
                 missing.push(name);
             }
         }
@@ -344,7 +342,7 @@ impl<'a> Checker<'a> {
         };
         let table = table.clone();
         let takes = |key: TypeId| match table.indexer {
-            Some((wanted, _)) => is_assignable(&self.types, key, wanted),
+            Some((wanted, _)) => is_assignable(self.types, key, wanted),
             None => false,
         };
         let (takes_integer, takes_any) = (takes(TypeId::INTEGER), table.indexer.is_some());
@@ -375,7 +373,7 @@ impl<'a> Checker<'a> {
             return true;
         }
         let literal = self.types.literal(string_value(self.text(value.span)));
-        is_assignable(&self.types, literal, ty)
+        is_assignable(self.types, literal, ty)
     }
 
     pub(super) fn empty_table(&mut self, expression: &Expression) -> Option<&'a [u8]> {
@@ -482,7 +480,7 @@ impl<'a> Checker<'a> {
         match self.field_type(object_type, &text) {
             Some(expected) => {
                 let found = self.function(body, receiver, Some(expected), Own::Nothing);
-                if !is_assignable(&self.types, found, expected) {
+                if !is_assignable(self.types, found, expected) {
                     self.mismatch(field.span, expected, found, None);
                 }
             }

@@ -73,12 +73,12 @@ fn has_break(block: &Block) -> bool {
 }
 
 impl<'a> Checker<'a> {
-    pub(crate) fn chunk(&mut self, block: &Block) {
+    pub(super) fn chunk(&mut self, block: &Block) -> Flow {
         let mut assignments = Assignments::default();
         assigned_names(block, &mut assignments);
         self.assigned = self.names(assignments.variables);
         self.assigned_roots = self.names(assignments.roots);
-        self.block(block);
+        self.block(block)
     }
 
     pub(super) fn block(&mut self, block: &Block) -> Flow {
@@ -91,6 +91,7 @@ impl<'a> Checker<'a> {
     fn enter(&mut self, block: &Block) {
         self.scopes.push();
         self.declare_labels(block);
+        self.declare_modules(block);
         self.declare_aliases(block);
     }
 
@@ -182,7 +183,7 @@ impl<'a> Checker<'a> {
             Source::Value(value) => self.infer_expecting(value, expected),
             Source::Spread(ty, _) => ty,
         };
-        if is_assignable(&self.types, found, expected) {
+        if is_assignable(self.types, found, expected) {
             return self.assigned(expected, found);
         }
         let help = help(self, found);
@@ -234,7 +235,7 @@ impl<'a> Checker<'a> {
             && let ExpressionKind::Table { fields } = &value.kind
         {
             let (found, missing) = self.table_expecting(fields, expected);
-            if !is_assignable(&self.types, found, expected) {
+            if !is_assignable(self.types, found, expected) {
                 self.mismatch(value.span, expected, found, None);
                 return (None, Vec::new());
             }
@@ -391,7 +392,7 @@ impl<'a> Checker<'a> {
         let found = self.function(body, None, ty, Own::Nothing);
         let mut narrowed = None;
         match ty {
-            Some(expected) if is_assignable(&self.types, found, expected) => {
+            Some(expected) if is_assignable(self.types, found, expected) => {
                 narrowed = self.assigned(expected, found);
             }
             Some(expected) => self.mismatch(name, expected, found, None),
@@ -418,7 +419,7 @@ impl<'a> Checker<'a> {
         let mut is_integer = true;
         for bound in [Some(start), step].into_iter().flatten() {
             let found = self.infer(bound);
-            if !is_assignable(&self.types, found, TypeId::NUMBER) {
+            if !is_assignable(self.types, found, TypeId::NUMBER) {
                 self.mismatch(bound.span, TypeId::NUMBER, found, None);
             } else if self.types.expand(found) != TypeId::INTEGER {
                 is_integer = false;

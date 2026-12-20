@@ -5,6 +5,7 @@ mod builtins;
 mod expressions;
 mod functions;
 mod generics;
+pub(crate) mod modules;
 mod narrow;
 mod operators;
 mod statements;
@@ -13,9 +14,11 @@ mod tables;
 use typelua_syntax::{Span, lex, parse};
 
 use self::functions::FunctionState;
+use self::modules::{Module, Modules};
+use self::narrow::Flow;
 use crate::error::{CheckError, CheckErrorKind};
-use crate::scope::Scopes;
-use crate::types::{TypeId, TypeTable};
+use crate::scope::{Scopes, Variable};
+use crate::types::{AliasId, TypeId, TypeTable};
 
 const STANDARD_LIBRARY: &str = include_str!("../default/stdlib.d.tlua");
 
@@ -24,7 +27,8 @@ const UNTYPED: TypeId = TypeId::ERROR;
 
 pub(crate) struct Checker<'a> {
     source: &'a [u8],
-    types: TypeTable,
+    types: &'a mut TypeTable,
+    modules: &'a mut Modules,
     scopes: Scopes<'a>,
     functions: Vec<FunctionState>,
     pending: Vec<TypeId>,
@@ -33,15 +37,25 @@ pub(crate) struct Checker<'a> {
     assigned_roots: Vec<&'a [u8]>,
     shared: usize,
     insert_at: Option<TypeId>,
+    exports: Vec<(String, AliasId)>,
+    has_broken_module: bool,
     errors: Vec<CheckError>,
 }
 
 impl<'a> Checker<'a> {
-    pub(crate) fn new(source: &'a [u8]) -> Self {
-        let mut checker = Self {
-            source: STANDARD_LIBRARY.as_bytes(),
-            types: TypeTable::new(),
-            scopes: Scopes::default(),
+    fn new(source: &'a [u8], types: &'a mut TypeTable, modules: &'a mut Modules) -> Self {
+        // The outermost scope is the standard library.
+        let mut scopes = Scopes::default();
+        scopes.push();
+        for &(span, ty) in &modules.library {
+            let name = &STANDARD_LIBRARY.as_bytes()[span.start..span.end];
+            scopes.declare(Variable::new(name, span, Some(ty)));
+        }
+        Self {
+            source,
+            types,
+            modules,
+            scopes,
             functions: vec![FunctionState::chunk()],
             pending: Vec::new(),
             inferring: Vec::new(),
@@ -49,19 +63,29 @@ impl<'a> Checker<'a> {
             assigned_roots: Vec::new(),
             shared: 0,
             insert_at: None,
+            exports: Vec::new(),
+            has_broken_module: false,
             errors: Vec::new(),
-        };
-        // The outermost scope is the standard library.
-        let lexed = lex(STANDARD_LIBRARY);
-        let library = parse(&lexed.tokens, STANDARD_LIBRARY);
-        checker.scopes.push();
-        checker.statements(&library.chunk.block);
-        checker.source = source;
-        checker
+        }
     }
 
-    pub(crate) fn into_errors(self) -> Vec<CheckError> {
-        self.errors
+    pub(crate) fn library(types: &mut TypeTable, modules: &mut Modules) -> Vec<(Span, TypeId)> {
+        let lexed = lex(STANDARD_LIBRARY);
+        let parsed = parse(&lexed.tokens, STANDARD_LIBRARY);
+        let mut checker = Checker::new(STANDARD_LIBRARY.as_bytes(), types, modules);
+        checker.statements(&parsed.chunk.block);
+        checker.scopes.library()
+    }
+
+    fn finish(mut self, flow: Flow) -> Module {
+        let ty = self.chunk_result(flow);
+        self.errors.sort_by_key(|error| error.span.start);
+        Module {
+            ty,
+            exports: self.exports,
+            errors: self.errors,
+            has_broken_module: self.has_broken_module,
+        }
     }
 
     fn text(&self, span: Span) -> &'a [u8] {

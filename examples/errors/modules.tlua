@@ -1,0 +1,8 @@
+local missing = require("no.such.module")
+
+local name = "geometry"
+local dynamic = require(name)
+
+local point: geometry.Point = { x = 0, y = 0 }
+
+print(missing, dynamic, point)

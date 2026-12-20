@@ -85,6 +85,27 @@ pub enum CheckErrorKind {
 
     /// A table type has two fields with the same name.
     DuplicateField(String),
+
+    /// A lexer or parser error in a required file.
+    Syntax(String),
+
+    /// No file for a required module.
+    ModuleNotFound(String),
+
+    /// Files that require each other in a circle.
+    CircularRequire(Vec<String>),
+
+    /// `require` with a name that is not a string literal.
+    RequireName,
+
+    /// `a.T` where `a` holds no required module.
+    NotModule(String),
+
+    /// `a.T` where the module exports no `T`.
+    UnknownExport { module: String, name: String },
+
+    /// `export type` inside a block or a function.
+    NestedExport,
 }
 
 impl fmt::Display for CheckErrorKind {
@@ -135,6 +156,24 @@ impl fmt::Display for CheckErrorKind {
                 )
             }
             Self::DuplicateField(name) => write!(f, "duplicate field `{name}`"),
+            Self::Syntax(message) => f.write_str(message),
+            Self::ModuleNotFound(name) => write!(f, "module `{name}` not found"),
+            Self::CircularRequire(files) => {
+                f.write_str("circular require: ")?;
+                for (index, file) in files.iter().enumerate() {
+                    if index > 0 {
+                        f.write_str(" requires ")?;
+                    }
+                    write!(f, "`{file}`")?;
+                }
+                Ok(())
+            }
+            Self::RequireName => f.write_str("`require` needs a string literal"),
+            Self::NotModule(name) => write!(f, "`{name}` is not a required module"),
+            Self::UnknownExport { module, name } => {
+                write!(f, "module `{module}` exports no type `{name}`")
+            }
+            Self::NestedExport => f.write_str("`export type` must be at the top of a file"),
         }
     }
 }
@@ -145,4 +184,14 @@ pub struct CheckError {
     pub kind: CheckErrorKind,
     pub span: Span,
     pub help: Option<String>,
+}
+
+impl CheckError {
+    pub(crate) fn syntax(span: Span, kind: &impl fmt::Display) -> Self {
+        Self {
+            kind: CheckErrorKind::Syntax(kind.to_string()),
+            span,
+            help: None,
+        }
+    }
 }

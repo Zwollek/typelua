@@ -241,7 +241,7 @@ impl Checker<'_> {
             let help = "check the type with `type(...)` first, or cast the value with `as`";
             return Some(help.to_string());
         }
-        let is_optional = ty != TypeId::NIL && is_assignable(&self.types, TypeId::NIL, ty);
+        let is_optional = ty != TypeId::NIL && is_assignable(self.types, TypeId::NIL, ty);
         is_optional.then(|| "this value can be `nil`; check for `nil` first".to_string())
     }
 
@@ -289,7 +289,7 @@ impl Checker<'_> {
         let (some_left, some_right) = (self.types.without_nil(left), self.types.without_nil(right));
         let is_fine = some_left == TypeId::NEVER
             || some_right == TypeId::NEVER
-            || overlaps(&self.types, some_left, some_right);
+            || overlaps(self.types, some_left, some_right);
         if !is_fine {
             let (left, right) = (self.shown(left, right), self.shown(right, left));
             self.comparison_error(left, right, span);

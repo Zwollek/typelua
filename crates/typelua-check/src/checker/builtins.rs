@@ -20,6 +20,7 @@ pub(super) enum Builtin {
     Assert,
     Select,
     Pcall,
+    Require,
     Insert,
 }
 
@@ -33,6 +34,7 @@ impl Checker<'_> {
                     b"assert" => Builtin::Assert,
                     b"select" => Builtin::Select,
                     b"pcall" => Builtin::Pcall,
+                    b"require" => Builtin::Require,
                     _ => return None,
                 };
                 (name, builtin)
@@ -118,6 +120,13 @@ impl Checker<'_> {
                 Some(TypeList {
                     types: vec![TypeId::BOOLEAN],
                     rest: Some(TypeId::ANY),
+                })
+            }
+            Builtin::Require => {
+                let ty = self.require(arguments, span)?;
+                Some(TypeList {
+                    types: vec![ty],
+                    rest: None,
                 })
             }
             // `table.insert(list, position, value)`.

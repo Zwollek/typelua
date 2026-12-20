@@ -226,7 +226,7 @@ impl Checker<'_> {
         let needs_value = declared
             .types
             .iter()
-            .any(|&ty| !is_assignable(&self.types, TypeId::NIL, ty));
+            .any(|&ty| !is_assignable(self.types, TypeId::NIL, ty));
         if !needs_value {
             return declared;
         }
@@ -275,6 +275,18 @@ impl Checker<'_> {
             Some(self.types.union(&rests))
         };
         TypeList { types, rest }
+    }
+
+    pub(super) fn chunk_result(&mut self, flow: Flow) -> TypeId {
+        let returns = match self.functions.first_mut() {
+            Some(state) => std::mem::take(&mut state.returns),
+            None => Vec::new(),
+        };
+        // A file without `return` gives `true`.
+        if returns.is_empty() {
+            return TypeId::BOOLEAN;
+        }
+        self.inferred_results(returns, flow).at(0)
     }
 
     pub(super) fn returns(&mut self, values: &[Expression], span: Span) {
@@ -339,7 +351,7 @@ impl Checker<'_> {
             _ => {
                 self.infer_all(arguments);
                 let kind = CheckErrorKind::NotCallable(self.display(callee_type));
-                let is_optional = is_assignable(&self.types, TypeId::NIL, callee_type);
+                let is_optional = is_assignable(self.types, TypeId::NIL, callee_type);
                 if is_optional && callee_type != TypeId::NIL {
                     let help = "this value can be `nil`; check for `nil` first".to_string();
                     self.error_with_help(kind, callee, help);
@@ -373,7 +385,7 @@ impl Checker<'_> {
         let mut parameters = function.parameters;
         if let Some((object_type, object)) = receiver {
             match parameters.get(0) {
-                Some(wanted) if !is_assignable(&self.types, object_type, wanted) => {
+                Some(wanted) if !is_assignable(self.types, object_type, wanted) => {
                     self.mismatch(object, wanted, object_type, None);
                 }
                 Some(_) => {}
@@ -452,14 +464,14 @@ impl Checker<'_> {
                 // Values a call gives past the end of the list are dropped.
                 for (offset, &ty) in spread.types.iter().enumerate() {
                     if let Some(expected) = expected.get(index + offset)
-                        && !is_assignable(&self.types, ty, expected)
+                        && !is_assignable(self.types, ty, expected)
                     {
                         self.mismatch(value.span, expected, ty, None);
                     }
                 }
                 if let Some(rest) = spread.rest {
                     for &expected in expected.types.iter().skip(found) {
-                        if !is_assignable(&self.types, rest, expected) {
+                        if !is_assignable(self.types, rest, expected) {
                             self.mismatch(value.span, expected, rest, None);
                         }
                     }
@@ -491,7 +503,7 @@ impl Checker<'_> {
         let required = expected
             .types
             .iter()
-            .rposition(|&ty| !is_assignable(&self.types, TypeId::NIL, ty))
+            .rposition(|&ty| !is_assignable(self.types, TypeId::NIL, ty))
             .map_or(0, |index| index + 1);
         let is_short = !is_open && found < required;
         if first_extra.is_none() && !is_short {
