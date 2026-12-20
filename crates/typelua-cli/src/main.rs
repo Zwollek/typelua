@@ -35,6 +35,7 @@ const MAX_ERRORS: usize = 100;
     arg_required_else_help = true
 )]
 struct Cli {
+    /// Color the output
     #[arg(long, value_enum, value_name = "WHEN", default_value_t = ColorChoice::Auto, global = true)]
     color: ColorChoice,
 
@@ -50,15 +51,18 @@ struct Cli {
 enum Command {
     /// Check files for errors
     Check {
+        /// Files to check, or `-` for stdin
         #[arg(required = true)]
         files: Vec<PathBuf>,
     },
 
     /// Check files and write Lua next to them
     Build {
+        /// Files to build, or `-` for stdin
         #[arg(required = true)]
         files: Vec<PathBuf>,
 
+        /// Write the Lua to FILE, or `-` for stdout
         #[arg(short, long, value_name = "FILE")]
         output: Option<PathBuf>,
     },
