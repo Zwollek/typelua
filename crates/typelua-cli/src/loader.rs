@@ -54,13 +54,17 @@ pub fn plain(path: &Path) -> PathBuf {
     path.strip_prefix(".").unwrap_or(path).to_path_buf()
 }
 
+pub fn is_declaration(path: &Path) -> bool {
+    path.to_string_lossy().ends_with(".d.tlua")
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
     use typelua_compiler::ModuleLoader;
 
-    use super::{FileLoader, plain};
+    use super::{FileLoader, is_declaration, plain};
 
     fn path_of(name: &str) -> Option<String> {
         let examples = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/modules");
@@ -79,6 +83,12 @@ mod tests {
     fn a_dot_is_a_folder_and_a_declaration_file_counts() {
         let path = path_of("vendor.json");
         assert!(path.is_some_and(|path| path.ends_with("modules/vendor/json.d.tlua")));
+    }
+
+    #[test]
+    fn knows_a_declaration_file_by_its_name() {
+        assert!(is_declaration(&PathBuf::from("vendor/json.d.tlua")));
+        assert!(!is_declaration(&PathBuf::from("vendor/json.tlua")));
     }
 
     #[test]

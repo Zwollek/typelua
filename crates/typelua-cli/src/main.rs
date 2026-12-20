@@ -103,6 +103,13 @@ fn main() -> ExitCode {
 }
 
 fn build(session: &mut Session, path: &Path, output: Option<&Path>) -> bool {
+    if loader::is_declaration(path) {
+        report(&format!(
+            "`{}` is a declaration file, there is nothing to build",
+            path.display()
+        ));
+        return false;
+    }
     let Some(lua) = session.compile_file(path) else {
         return false;
     };
