@@ -30,6 +30,17 @@ error: no field `agee` in `User`
   = help: there is a field `age`
 ```
 
+A local can start without a field when the field is assigned later in the same block.
+
+```lua
+type User = { name: string, age: integer }
+
+local user: User = { name = "Ada" }
+user.age = 36
+
+print(user.name, user.age)
+```
+
 ## Arrays and maps
 
 `{T}` is an array of `T`. `{ [K]: V }` is a map.
