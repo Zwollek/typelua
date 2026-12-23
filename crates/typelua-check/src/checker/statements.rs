@@ -231,6 +231,8 @@ impl<'a> Checker<'a> {
         let sources = self.sources(values, variables.len(), |_, index| {
             annotations.get(index).copied().flatten()
         });
+        // A global or a declaration file only says that the value exists.
+        let is_tracked = is_local && !self.is_declaration;
         let mut declared = Vec::new();
         for ((name, source), &annotated) in variables.iter().zip(sources).zip(&annotations) {
             let mut variable = Variable::new(self.text(name.name.span), name.name.span, annotated);
@@ -242,11 +244,9 @@ impl<'a> Checker<'a> {
                     variable.known.narrowed = narrowed;
                     variable.missing = missing;
                 }
-                // A global or a declaration file only says that the value exists.
                 (Some(expected), None) => {
-                    variable.known.is_unassigned = is_local
-                        && !self.is_declaration
-                        && !is_assignable(self.types, TypeId::NIL, expected);
+                    variable.known.is_unassigned =
+                        is_tracked && !is_assignable(self.types, TypeId::NIL, expected);
                 }
                 (None, Some(source)) if source.is_empty_table() => variable.is_empty_table = true,
                 (None, Some(source)) => {
@@ -254,9 +254,10 @@ impl<'a> Checker<'a> {
                     // `local x = nil` waits for its first assignment.
                     let waits = found == TypeId::NIL && name.attribute.is_none();
                     variable.ty = (!waits).then_some(found);
+                    variable.known.is_unassigned = waits && is_tracked;
                 }
                 (None, None) if name.attribute.is_some() => variable.ty = Some(TypeId::NIL),
-                (None, None) => {}
+                (None, None) => variable.known.is_unassigned = is_tracked,
             }
             declared.push(variable);
         }

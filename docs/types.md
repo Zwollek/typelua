@@ -28,7 +28,7 @@ print(name, age, ratio, limit)
 
 Here `age` is an `integer` and `ratio` is a `number`.
 
-A local with a type and no value has to be assigned before it is read, unless its type accepts `nil`.
+A local without a value has to be assigned on every path before it is read, unless its declared type accepts `nil`. Without a declared type, it takes the type of its first assignment.
 
 ```lua
 local total: number

@@ -177,6 +177,32 @@ fn reading_a_local_before_it_has_a_type_is_an_error() {
 }
 
 #[test]
+fn an_untyped_local_needs_a_value_on_every_path() {
+    let flag = "local flag: boolean = true\nlocal x\n";
+    passes(&format!(
+        "{flag}if flag then x = 1 else x = 2 end\nprint(x + 1)"
+    ));
+    passes("local ok, message\nok, message = pcall(print)\nprint(ok, message)");
+    let one_branch = format!("{flag}if flag then x = 1 end\nprint(x + 1)");
+    assert_eq!(
+        errors(&one_branch),
+        ["x: variable `x` is used before it is assigned"]
+    );
+    assert_eq!(
+        helps(&one_branch),
+        ["assign a value first, or declare it as `x: integer?`"]
+    );
+    assert_eq!(
+        errors("local flag: boolean = true\nlocal x = nil\nif flag then x = 'a' end\nprint(x)"),
+        ["x: variable `x` is used before it is assigned"]
+    );
+    assert_eq!(
+        errors("local x\nlocal function set() x = 1 end\nprint(x)"),
+        ["x: variable `x` is used before it is assigned"]
+    );
+}
+
+#[test]
 fn values_are_read_before_targets_get_their_types() {
     assert_eq!(
         errors("local a, b\na, b = 1, a"),

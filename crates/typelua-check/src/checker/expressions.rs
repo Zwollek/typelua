@@ -120,7 +120,8 @@ impl Checker<'_> {
             return TypeId::ERROR;
         };
         if let Some(ty) = variable.current() {
-            if std::mem::take(&mut variable.known.is_unassigned) {
+            // A variable without a type has its own error.
+            if std::mem::take(&mut variable.known.is_unassigned) && ty != TypeId::ERROR {
                 let text = self.name(name);
                 let optional = self.types.union(&[ty, TypeId::NIL]);
                 let help = format!(

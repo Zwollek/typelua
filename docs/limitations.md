@@ -5,9 +5,8 @@ Typelua was created for fun and is not meant for production. This page lists wha
 ## Known holes
 
 - **Indexing gives `T`, not `T?`.** `list[10]` on a `{number}` has the type `number`, even when the element is missing.
-- **A loop counts as an assignment.** After `local x: number`, a loop that assigns `x` may not run, but `x` can be read after it.
-- **A function sees a local as assigned.** Inside a function, `local x: number` counts as assigned when any line of the file assigns `x`, also a line that runs after the function is called.
-- **A local without a type takes the type of its first assignment.** The type has no `nil`, also when that assignment is inside an `if`, a loop or a function that may not run.
+- **A loop counts as an assignment.** After `local x` or `local x: number`, a loop that assigns `x` may not run, but `x` can be read after it.
+- **A function sees a local as assigned.** Inside a function, a local declared without a value counts as assigned when any line of the file assigns it, also a line that runs after the function is called.
 - **Tables are covariant.** A `{integer}` fits where a `{number}` is expected, and a `{ x: integer }` fits a `{ x: integer? }`, although the receiver could then store a float or `nil` in it.
 - **Narrowing survives function calls.** A call that changes a narrowed variable does not reset what the checker knows.
 - **Incomplete tables are trusted.** `local t: T = {}` is fine when each missing field is assigned somewhere in the block, also inside an `if` or a function that never runs. The table can be read before that.
