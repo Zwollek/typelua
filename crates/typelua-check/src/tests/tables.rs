@@ -685,6 +685,23 @@ fn setmetatable_with_a_class_gives_the_class() {
 }
 
 #[test]
+fn setmetatable_takes_an_object_that_can_be_the_class() {
+    passes(&format!(
+        "{CLASS}local function wrap(p: Point): Point return setmetatable(p, Point) end"
+    ));
+    assert_eq!(
+        errors(&format!("{CLASS}local p = setmetatable(42, Point)")),
+        ["42: expected `Point`, found `integer`"]
+    );
+    assert_eq!(
+        errors(&format!(
+            "{CLASS}local other: {{ size: integer }} = {{ size = 1 }}\nlocal p = setmetatable(other, Point)"
+        )),
+        ["other: expected `Point`, found `{ size: integer }`"]
+    );
+}
+
+#[test]
 fn setmetatable_checks_the_fields_it_is_given() {
     assert_eq!(
         errors(&format!(

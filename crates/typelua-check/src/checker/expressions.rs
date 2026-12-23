@@ -9,7 +9,7 @@ use super::builtins::Builtin;
 use super::functions::{Own, Usage};
 use super::narrow::unparenthesized;
 use crate::error::CheckErrorKind;
-use crate::relations::is_assignable;
+use crate::relations::{is_assignable, is_related};
 use crate::types::{TypeData, TypeId};
 
 // Lua reads a numeral as a float when it has a fraction or an exponent.
@@ -91,7 +91,7 @@ impl Checker<'_> {
             ExpressionKind::Table { fields } => self.table_expecting(fields, to).0,
             _ => self.infer(value),
         };
-        if is_assignable(self.types, from, to) || is_assignable(self.types, to, from) {
+        if is_related(self.types, from, to) {
             return;
         }
         let from = self.types.widen(from);

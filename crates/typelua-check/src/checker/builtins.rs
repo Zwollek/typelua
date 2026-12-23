@@ -8,7 +8,7 @@ use super::annotations::string_value;
 use super::functions::{Usage, rest_of};
 use super::narrow::unparenthesized;
 use crate::error::CheckErrorKind;
-use crate::relations::is_assignable;
+use crate::relations::{is_assignable, is_related};
 use crate::types::{FunctionType, TableType, TypeData, TypeId, TypeList};
 
 const TYPE_NAMES: [&str; 8] = [
@@ -189,7 +189,10 @@ impl Checker<'_> {
                         self.set_table_type(self.text(object.span), class);
                     }
                     _ => {
-                        self.infer(object);
+                        let found = self.infer(object);
+                        if !is_related(self.types, found, class) {
+                            self.mismatch(object.span, class, found, None);
+                        }
                     }
                 }
                 Some(TypeList {

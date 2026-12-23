@@ -10,6 +10,10 @@ pub(crate) fn is_assignable(types: &TypeTable, from: TypeId, to: TypeId) -> bool
     relation.is_assignable(from, to)
 }
 
+pub(crate) fn is_related(types: &TypeTable, left: TypeId, right: TypeId) -> bool {
+    is_assignable(types, left, right) || is_assignable(types, right, left)
+}
+
 pub(crate) fn overlaps(types: &TypeTable, left: TypeId, right: TypeId) -> bool {
     let (left, right) = (types.expand(left), types.expand(right));
     if left == right {
