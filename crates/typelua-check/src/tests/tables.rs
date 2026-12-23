@@ -182,6 +182,20 @@ fn a_table_of_fields_fits_a_map_from_strings() {
 }
 
 #[test]
+fn a_type_that_did_not_fit_does_not_fit_when_asked_again() {
+    let source = concat!(
+        "type A = { inner: A, x: string }\n",
+        "type B = { inner: B, x: number }\n",
+        "local function take(v: B | { inner: B }) end\n",
+        "local function give(a: A) take(a) end\n",
+    );
+    assert_eq!(
+        errors(source),
+        ["a: expected `B | { inner: B }`, found `A`"]
+    );
+}
+
+#[test]
 fn a_type_that_mentions_itself_can_be_compared() {
     let source = "type Node = { value: number, next: Node? }\ntype Other = { value: number, next: Other? }\nlocal function f(n: Node) local o: Other = n end";
     passes(source);

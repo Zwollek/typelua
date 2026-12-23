@@ -60,8 +60,14 @@ impl Relation<'_> {
             if self.assumed.contains(&(from, to)) {
                 return true;
             }
+            let assumed = self.assumed.len();
             self.assumed.push((from, to));
-            return self.is_assignable(expanded_from, expanded_to);
+            let fits = self.is_assignable(expanded_from, expanded_to);
+            // What did not fit must not pass when it is asked again.
+            if !fits {
+                self.assumed.truncate(assumed);
+            }
+            return fits;
         }
 
         match (types.get(from), types.get(to)) {
