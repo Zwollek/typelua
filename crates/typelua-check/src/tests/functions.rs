@@ -340,9 +340,17 @@ fn a_function_with_more_parameters_fits_when_they_take_nil() {
 }
 
 #[test]
-fn parameters_fit_either_way() {
-    passes("local function g(a: integer) end\nlocal f: (number) -> () = g");
+fn a_parameter_takes_at_least_what_is_expected() {
     passes("local function g(a: number) end\nlocal f: (integer) -> () = g");
+    passes("local function g(a: string?) end\nlocal f: (string) -> () = g");
+    assert_eq!(
+        errors("local function g(a: integer) end\nlocal f: (number) -> () = g"),
+        ["g: expected `(number) -> ()`, found `(integer) -> ()`"]
+    );
+    assert_eq!(
+        errors("local function g(...: integer) end\nlocal f: (...number) -> () = g"),
+        ["g: expected `(...number) -> ()`, found `(...integer) -> ()`"]
+    );
     assert_eq!(
         errors("local function g(a: string) end\nlocal f: (number) -> () = g"),
         ["g: expected `(number) -> ()`, found `(string) -> ()`"]

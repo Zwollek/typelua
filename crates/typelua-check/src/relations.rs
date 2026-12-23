@@ -137,7 +137,7 @@ impl Relation<'_> {
                 continue;
             };
             let fits = match to.parameters.get(index) {
-                Some(given) => self.fits_either_way(given, wanted),
+                Some(given) => self.is_assignable(given, wanted),
                 None => self.is_assignable(TypeId::NIL, wanted),
             };
             if !fits {
@@ -145,7 +145,7 @@ impl Relation<'_> {
             }
         }
         if let (Some(wanted), Some(given)) = (from.parameters.rest, to.parameters.rest)
-            && !self.fits_either_way(given, wanted)
+            && !self.is_assignable(given, wanted)
         {
             return false;
         }

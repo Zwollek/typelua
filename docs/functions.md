@@ -94,6 +94,6 @@ end
 print(on("click", function(event) return event == "click" end))
 ```
 
-A function with fewer parameters fits a type with more, so a callback can ignore arguments it does not need.
+A function with fewer parameters fits a type with more, so a callback can ignore arguments it does not need. Each parameter it does have must accept what the type passes: a `(n: number) -> ()` fits a `(integer) -> ()`, and not the other way round.
 
 Example: [`functions.tlua`](../examples/functions.tlua).
