@@ -250,6 +250,19 @@ fn a_typed_local_can_be_assigned_by_a_loop_or_a_later_function() {
 }
 
 #[test]
+fn a_goto_that_skips_an_assignment_leaves_a_typed_local_unassigned() {
+    assert_eq!(
+        errors("local x: number\ngoto skip\nx = 1\n::skip::\nprint(x)"),
+        ["x: variable `x` is used before it is assigned"]
+    );
+    assert_eq!(
+        errors("local x: number\n::top::\nprint(x)"),
+        ["x: variable `x` is used before it is assigned"]
+    );
+    passes("local x: number\nx = 1\n::again::\nif x < 3 then x = x + 1 goto again end");
+}
+
+#[test]
 fn a_cast_gives_the_written_type() {
     passes("local x = 1.5 as integer\nlocal n: integer = x");
     assert_eq!(

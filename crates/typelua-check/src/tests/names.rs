@@ -11,6 +11,7 @@ fn errors(source: &str) -> Vec<String> {
                 | CheckErrorKind::AssignmentToConstant(_)
                 | CheckErrorKind::UndefinedLabel(_)
                 | CheckErrorKind::DuplicateLabel(_)
+                | CheckErrorKind::JumpIntoScope { .. }
         );
         if is_name_error {
             messages.push(error.kind.to_string());
@@ -140,6 +141,38 @@ fn goto_can_jump_to_a_label_later_or_in_an_outer_block() {
     assert_eq!(
         errors("for i = 1, 2 do if i then goto continue end ::continue:: end"),
         Vec::<String>::new()
+    );
+}
+
+#[test]
+fn goto_cannot_jump_into_the_scope_of_a_variable() {
+    assert_eq!(
+        errors("goto done local y = 1 ::done:: print(y)"),
+        ["`goto done` jumps into the scope of `y`"]
+    );
+    assert_eq!(
+        errors("do if true then goto skip end local v = 1 ::skip:: print(v) end"),
+        ["`goto skip` jumps into the scope of `v`"]
+    );
+    assert_eq!(
+        errors("::top:: local y = 1 if y then goto top end"),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_label_that_closes_a_block_is_outside_its_scopes() {
+    assert_eq!(
+        errors("for i = 1, 2 do if i == 1 then goto continue end local v = i ::continue:: end"),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        errors("do goto a local z = 1 ::a:: ::b:: end"),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        errors("repeat if true then goto continue end local v = 1 ::continue:: until true"),
+        ["`goto continue` jumps into the scope of `v`"]
     );
 }
 

@@ -18,7 +18,7 @@ use self::functions::FunctionState;
 use self::modules::{Library, Module, Modules};
 use self::narrow::Flow;
 use crate::error::{CheckError, CheckErrorKind};
-use crate::scope::{Scopes, Variable};
+use crate::scope::{Known, Scopes, Variable};
 use crate::types::{AliasId, TypeId, TypeTable};
 
 const STANDARD_LIBRARY: &str = include_str!("../default/stdlib.d.tlua");
@@ -26,12 +26,20 @@ const STANDARD_LIBRARY: &str = include_str!("../default/stdlib.d.tlua");
 // A generic alias that is not ready yet.
 const UNTYPED: TypeId = TypeId::ERROR;
 
+// A `goto` to a label further down.
+struct Jump<'a> {
+    label: usize,
+    span: Span,
+    known: Vec<Known<'a>>,
+}
+
 pub(crate) struct Checker<'a> {
     source: &'a [u8],
     types: &'a mut TypeTable,
     modules: &'a mut Modules,
     scopes: Scopes<'a>,
     functions: Vec<FunctionState>,
+    jumps: Vec<Jump<'a>>,
     pending: Vec<TypeId>,
     inferring: Vec<TypeId>,
     assigned: Vec<&'a [u8]>,
@@ -62,6 +70,7 @@ impl<'a> Checker<'a> {
             modules,
             scopes,
             functions: vec![FunctionState::chunk()],
+            jumps: Vec::new(),
             pending: Vec::new(),
             inferring: Vec::new(),
             assigned: Vec::new(),

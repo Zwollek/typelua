@@ -6,9 +6,9 @@ use typelua_syntax::ast::{
     StatementKind,
 };
 
-use super::Checker;
 use super::functions::{Own, Usage, rest_of};
 use super::narrow::{Assignments, Flow, Path, assigned_names, unparenthesized};
+use super::{Checker, Jump};
 use crate::error::CheckErrorKind;
 use crate::relations::is_assignable;
 use crate::scope::{Known, Variable};
@@ -113,17 +113,47 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn statements(&mut self, block: &Block) -> Flow {
+        self.run(block, false)
+    }
+
+    // The condition of `repeat` still sees the variables of the body.
+    fn run(&mut self, block: &Block, has_condition: bool) -> Flow {
         let mut flow = Flow::Next;
-        for statement in &block.statements {
-            if matches!(statement.kind, StatementKind::Label { .. }) {
-                // A `goto` can come here with other narrowings.
-                self.scopes.forget_narrowings(|_| true);
+        for (index, statement) in block.statements.iter().enumerate() {
+            if let StatementKind::Label { name } = &statement.kind {
+                let mut rest = block.statements[index + 1..].iter();
+                let is_last = !has_condition
+                    && rest.all(|next| matches!(next.kind, StatementKind::Label { .. }));
+                self.label(name.span, is_last);
                 flow = Flow::Next;
             } else if self.statement(statement) == Flow::Ends {
                 flow = Flow::Ends;
             }
         }
         flow
+    }
+
+    fn label(&mut self, name: Span, is_last: bool) {
+        let (here, waiting) = std::mem::take(&mut self.jumps)
+            .into_iter()
+            .partition(|jump| jump.label == name.start);
+        self.jumps = waiting;
+        let mut jumps = Vec::new();
+        for jump in here {
+            // Scopes end before the labels that close a block.
+            if !is_last && let Some(variable) = self.scopes.variable_at(jump.known.len()) {
+                let variable = String::from_utf8_lossy(variable).into_owned();
+                let help = format!("declare `{variable}` before the `goto`");
+                let kind = CheckErrorKind::JumpIntoScope {
+                    label: self.name(name),
+                    variable,
+                };
+                self.error_with_help(kind, jump.span, help);
+            }
+            jumps.push(jump.known);
+        }
+        // A `goto` can come here with other narrowings.
+        self.scopes.enter_label(&jumps);
     }
 
     pub(super) fn declare(&mut self, name: Span, is_const: bool, ty: TypeId) {
@@ -493,7 +523,7 @@ impl<'a> Checker<'a> {
             StatementKind::Repeat { body, condition } => {
                 let before = self.enter_loop(body);
                 self.enter(body);
-                self.statements(body);
+                self.run(body, true);
                 self.infer(condition);
                 self.leave();
                 self.scopes.restore(&before);
@@ -546,11 +576,21 @@ impl<'a> Checker<'a> {
                 }
             }
             StatementKind::Goto { label } => {
-                if !self.scopes.is_label(self.text(label.span)) {
-                    self.error(
+                match self.scopes.label(self.text(label.span)) {
+                    Some((start, count)) if start > label.span.start => {
+                        let mut known = self.scopes.snapshot();
+                        known.truncate(count);
+                        self.jumps.push(Jump {
+                            label: start,
+                            span: label.span,
+                            known,
+                        });
+                    }
+                    Some(_) => {}
+                    None => self.error(
                         CheckErrorKind::UndefinedLabel(self.name(label.span)),
                         label.span,
-                    );
+                    ),
                 }
                 return Flow::Ends;
             }

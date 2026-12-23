@@ -19,6 +19,9 @@ pub enum CheckErrorKind {
     /// A label has the same name as a visible one.
     DuplicateLabel(String),
 
+    /// A `goto` skips the declaration of a variable that the label can see.
+    JumpIntoScope { label: String, variable: String },
+
     /// A value does not fit the type of its place.
     Mismatch { expected: String, found: String },
 
@@ -123,6 +126,9 @@ impl fmt::Display for CheckErrorKind {
             }
             Self::UndefinedLabel(name) => write!(f, "undefined label `{name}`"),
             Self::DuplicateLabel(name) => write!(f, "duplicate label `{name}`"),
+            Self::JumpIntoScope { label, variable } => {
+                write!(f, "`goto {label}` jumps into the scope of `{variable}`")
+            }
             Self::Mismatch { expected, found } => {
                 write!(f, "expected `{expected}`, found `{found}`")
             }

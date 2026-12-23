@@ -134,6 +134,24 @@ impl<'a> Scopes<'a> {
         }
     }
 
+    // A variable that a jump left unassigned stays so.
+    pub(crate) fn enter_label(&mut self, jumps: &[Vec<Known<'a>>]) {
+        for (index, variable) in self.variables_mut().enumerate() {
+            let is_skipped = jumps
+                .iter()
+                .any(|known| known.get(index).is_some_and(|known| known.is_unassigned));
+            variable.known = Known {
+                is_unassigned: variable.known.is_unassigned || is_skipped,
+                ..Known::default()
+            };
+        }
+    }
+
+    pub(crate) fn variable_at(&self, index: usize) -> Option<&'a [u8]> {
+        let mut variables = self.scopes.iter().flat_map(|scope| &scope.variables);
+        variables.nth(index).map(|variable| variable.name)
+    }
+
     pub(crate) fn forget_paths(&mut self, applies: impl Fn(&[u8]) -> bool) {
         for variable in self.variables_mut() {
             if applies(variable.name) {
@@ -250,10 +268,17 @@ impl<'a> Scopes<'a> {
         !is_duplicate
     }
 
-    pub(crate) fn is_label(&self, name: &[u8]) -> bool {
-        self.scopes[self.function_start..]
+    // The start of the label and the number of variables its block holds so far.
+    pub(crate) fn label(&self, name: &[u8]) -> Option<(usize, usize)> {
+        let scopes = self.scopes.iter().enumerate().skip(self.function_start);
+        let (depth, start) = scopes.rev().find_map(|(depth, scope)| {
+            let label = scope.labels.iter().find(|&&(label, _)| label == name);
+            label.map(|&(_, start)| (depth, start))
+        })?;
+        let count = self.scopes[..=depth]
             .iter()
-            .flat_map(|scope| &scope.labels)
-            .any(|&(label, _)| label == name)
+            .map(|scope| scope.variables.len())
+            .sum();
+        Some((start, count))
     }
 }
