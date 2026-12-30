@@ -1,3 +1,5 @@
+//! Diagnostics as text for the terminal.
+
 use std::fmt::Write;
 
 use anstyle::{AnsiColor, Style};

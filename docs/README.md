@@ -18,4 +18,6 @@ Typelua is a typed language that compiles to Lua. It uses the syntax of Lua 5.4 
 10. [Command line](cli.md): `typelua check` and `typelua build`
 11. [Limitations](limitations.md): what the checker does not catch
 
+For the code itself, see [Architecture](architecture.md).
+
 Every topic has a runnable file in [`examples/`](../examples). Files with deliberate mistakes are in [`examples/errors/`](../examples/errors).

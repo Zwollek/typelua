@@ -43,13 +43,17 @@ pub struct FileErrors {
     pub errors: Vec<CheckError>,
 }
 
+/// The index of a checked file in [`Modules`].
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ModuleId(usize);
 
+/// A checked file.
 pub(crate) struct Module {
+    /// The type of what the file returns.
     pub(crate) ty: TypeId,
     pub(crate) exports: Vec<(String, AliasId)>,
     pub(crate) errors: Vec<CheckError>,
+    /// A module it requires has errors.
     pub(crate) has_broken_module: bool,
 }
 
@@ -59,22 +63,30 @@ impl Module {
     }
 }
 
+/// Why `require` gave no module.
 pub(super) enum RequireError {
+    /// No file has this name.
     NotFound,
+    /// The file is still being checked; these files require each other.
     Circular(Vec<String>),
 }
 
+/// The variables and types of the standard library; the spans are in its source.
 #[derive(Default)]
 pub(crate) struct Library {
     pub(crate) variables: Vec<(Span, TypeId)>,
     pub(crate) types: Vec<(Span, TypeName)>,
 }
 
+/// The files of a program, each checked once.
 pub(crate) struct Modules {
     loader: Box<dyn ModuleLoader>,
     modules: Vec<Module>,
+    /// `None` while the file is being checked.
     by_path: HashMap<String, Option<ModuleId>>,
+    /// The files being checked, outermost first.
     loading: Vec<String>,
+    /// Errors of required files that are not taken yet.
     reports: Vec<FileErrors>,
     pub(crate) library: Library,
 }

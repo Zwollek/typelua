@@ -28,26 +28,38 @@ const UNTYPED: TypeId = TypeId::ERROR;
 
 // A `goto` to a label further down.
 struct Jump<'a> {
+    /// The offset where the label starts.
     label: usize,
     span: Span,
+    /// What was known about the variables at the `goto`.
     known: Vec<Known<'a>>,
 }
 
+/// Checks one file.
 pub(crate) struct Checker<'a> {
     source: &'a [u8],
     types: &'a mut TypeTable,
     modules: &'a mut Modules,
     scopes: Scopes<'a>,
+    /// The functions around the current statement, innermost last.
     functions: Vec<FunctionState>,
+    /// Forward `goto`s that wait for their label.
     jumps: Vec<Jump<'a>>,
+    /// Functions without a result type whose body is being checked.
     pending: Vec<TypeId>,
+    /// Type parameters of the generic calls being checked.
     inferring: Vec<TypeId>,
+    /// Variables assigned anywhere in the file.
     assigned: Vec<&'a [u8]>,
+    /// Variables with a field or an element assigned anywhere in the file.
     assigned_roots: Vec<&'a [u8]>,
+    /// How many variables an inner function assigns.
     shared: usize,
+    /// The type of `table.insert` with a position, made once.
     insert_at: Option<TypeId>,
     exports: Vec<(String, AliasId)>,
     has_broken_module: bool,
+    /// The file is a `.d.tlua` file.
     is_declaration: bool,
     errors: Vec<CheckError>,
 }

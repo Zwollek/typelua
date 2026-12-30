@@ -1,4 +1,4 @@
-//! Lexer Error types.
+//! Lexer error types.
 
 use crate::Span;
 use core::fmt;
@@ -54,6 +54,7 @@ pub struct LexerError {
 }
 
 impl LexerError {
+    /// An error of `kind` at `span`.
     pub fn new(kind: LexerErrorKind, span: Span) -> Self {
         Self { kind, span }
     }

@@ -13,12 +13,16 @@ use crate::relations::is_assignable;
 use crate::scope::Known;
 use crate::types::{FunctionType, TableType, TypeData, TypeId, TypeList};
 
+/// Whether the statement after this one can run.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Flow {
+    /// It can.
     Next,
+    /// It cannot: this one returns, breaks, jumps or never returns.
     Ends,
 }
 
+/// A variable and the fields read from it, like `a.b.c`.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Path<'a> {
     pub(super) root: &'a [u8],
@@ -28,6 +32,7 @@ pub(super) struct Path<'a> {
 // A later entry wins.
 pub(super) type Narrowing<'a> = Vec<(Path<'a>, TypeId)>;
 
+/// A tested expression and what its result tells about variables.
 pub(super) struct Condition<'a> {
     pub(super) ty: TypeId,
     pub(super) when_true: Narrowing<'a>,
@@ -44,6 +49,7 @@ impl Condition<'_> {
     }
 }
 
+/// The constant that a value is compared with.
 enum Tested {
     Nil,
     True,
@@ -51,12 +57,19 @@ enum Tested {
     String(String),
 }
 
+/// What a condition asks about a value.
 enum Test {
+    /// `x`.
     Truthy,
+    /// `not x`.
     Falsy,
+    /// `x == nil`.
     Equal(Tested),
+    /// `x ~= nil`.
     Different(Tested),
+    /// `type(x) == "string"`.
     Kind(String),
+    /// `type(x) ~= "string"`.
     NotKind(String),
 }
 
@@ -87,9 +100,11 @@ fn kind_of(data: &TypeData) -> Option<&'static str> {
     }
 }
 
+/// The names that a block assigns.
 #[derive(Default)]
 pub(super) struct Assignments {
     pub(super) variables: Vec<Span>,
+    /// Variables with an assigned field or element.
     pub(super) roots: Vec<Span>,
 }
 

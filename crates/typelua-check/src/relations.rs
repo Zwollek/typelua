@@ -36,8 +36,10 @@ pub(crate) fn overlaps(types: &TypeTable, left: TypeId, right: TypeId) -> bool {
     }
 }
 
+/// One question whether a type fits another.
 struct Relation<'a> {
     types: &'a TypeTable,
+    /// Pairs taken to fit while they are compared, so a recursive type ends.
     assumed: Vec<(TypeId, TypeId)>,
 }
 

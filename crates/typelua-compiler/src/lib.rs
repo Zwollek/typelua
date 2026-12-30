@@ -1,4 +1,9 @@
 //! Compiler from Typelua to Lua.
+//!
+//! [`compile`] takes one source that requires no other file. A [`Compiler`]
+//! takes files that require each other and finds them through a
+//! [`ModuleLoader`]. A source is lexed, parsed and checked, and only one
+//! without errors becomes Lua: the same text with the types removed.
 
 mod erase;
 
@@ -31,6 +36,7 @@ pub struct Compiler {
 }
 
 impl Compiler {
+    /// A compiler that finds required modules through `loader`.
     pub fn new(loader: Box<dyn ModuleLoader>) -> Self {
         Self {
             program: Program::new(loader),

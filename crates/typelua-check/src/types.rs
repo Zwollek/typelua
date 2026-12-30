@@ -3,9 +3,11 @@
 use std::collections::HashMap;
 use std::fmt;
 
+/// The index of a type in the [`TypeTable`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct TypeId(u32);
 
+/// The index of an alias in the [`TypeTable`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct AliasId(u32);
 
@@ -26,31 +28,46 @@ impl TypeId {
     pub(crate) const EMPTY_TABLE: TypeId = TypeId(11);
 }
 
+/// What a type is.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum TypeData {
+    /// `any`: fits everything and takes everything.
     Any,
+    /// `unknown`: takes every value and fits only itself.
     Unknown,
+    /// `never`: the type of no value.
     Never,
+    /// `nil`.
     Nil,
+    /// `boolean`.
     Boolean,
+    /// `integer`.
     Integer,
+    /// `number`.
     Number,
+    /// `string`.
     String,
+    /// The type after a reported mistake; it fits everything.
     Error,
+    /// `true`, one half of `boolean`.
     True,
+    /// `false`, the other half of `boolean`.
     False,
+    /// A string literal type, like `"open"`.
     Literal(String),
+    /// `A | B`: flat, sorted and without repeats.
     Union(Vec<TypeId>),
+    /// `(x: T) -> U`.
     Function(FunctionType),
+    /// `{ x: T, [K]: V }`.
     Table(TableType),
+    /// A use of an alias, like `Box<T>`; expanded when it is needed.
     Named {
         alias: AliasId,
         arguments: Vec<TypeId>,
     },
-    Parameter {
-        id: u32,
-        name: String,
-    },
+    /// A type parameter, like `T` in `<T>(x: T) -> T`.
+    Parameter { id: u32, name: String },
 }
 
 impl TypeData {
@@ -67,6 +84,7 @@ impl TypeData {
     }
 }
 
+/// A function type with its type parameters.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct FunctionType {
     pub(crate) generics: Vec<TypeId>,
@@ -74,9 +92,11 @@ pub(crate) struct FunctionType {
     pub(crate) results: TypeList,
 }
 
+/// The types of parameters or results.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub(crate) struct TypeList {
     pub(crate) types: Vec<TypeId>,
+    /// The type of every further one, like `...T`.
     pub(crate) rest: Option<TypeId>,
 }
 
@@ -91,9 +111,11 @@ impl TypeList {
     }
 }
 
+/// A table type.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct TableType {
     pub(crate) fields: Vec<(String, TypeId)>,
+    /// The key and value types of `[K]: V`.
     pub(crate) indexer: Option<(TypeId, TypeId)>,
 }
 
@@ -106,11 +128,14 @@ impl TableType {
     }
 }
 
+/// A `type` declaration.
 pub(crate) struct Alias {
     pub(crate) name: String,
     pub(crate) parameters: Vec<TypeId>,
     pub(crate) value: TypeId,
+    /// The value is set.
     is_ready: bool,
+    /// Uses with type arguments, filled in once the value is set.
     uses: Vec<TypeId>,
 }
 
@@ -119,13 +144,17 @@ const SHOWN_FIELDS: usize = 5;
 // Stops a type that grows forever, like `T<{A}>` inside `T<A>`.
 const MAX_INSTANCE_DEPTH: u32 = 32;
 
+/// Holds every type once, under its [`TypeId`].
 pub(crate) struct TypeTable {
     types: Vec<TypeData>,
     interned: HashMap<TypeData, TypeId>,
     aliases: Vec<Alias>,
+    /// How many type parameters are made so far.
     parameters: u32,
+    /// A use of a generic alias and its value with the arguments filled in.
     instances: HashMap<TypeId, TypeId>,
     instance_depth: u32,
+    /// A type parameter and the type it has to fit.
     constraints: HashMap<TypeId, TypeId>,
 }
 
@@ -480,6 +509,7 @@ impl TypeTable {
     }
 }
 
+/// A type as an error message shows it.
 struct Displayed<'a> {
     types: &'a TypeTable,
     id: TypeId,

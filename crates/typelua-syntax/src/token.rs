@@ -11,6 +11,7 @@ pub struct Token {
 }
 
 impl Token {
+    /// A token of `kind` at `span`.
     pub fn new(kind: TokenKind, span: Span) -> Self {
         Self { kind, span }
     }

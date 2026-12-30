@@ -1,4 +1,9 @@
 //! Name and type checks for Typelua.
+//!
+//! [`check`] checks one parsed file that requires no other file. A
+//! [`Program`] checks files that require each other: it finds them through a
+//! [`ModuleLoader`], checks each file once and shares its types. The syntax
+//! tree is only read, and what comes back is a list of errors.
 
 mod checker;
 mod error;
@@ -29,6 +34,7 @@ pub struct Program {
 }
 
 impl Program {
+    /// A program that finds required modules through `loader`; checks the standard library.
     pub fn new(loader: Box<dyn ModuleLoader>) -> Self {
         let mut types = TypeTable::new();
         let mut modules = Modules::new(loader);

@@ -25,41 +25,39 @@ pub struct Statement {
 /// The kind of a [`Statement`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StatementKind {
+    /// `local a <const>: number, b = 1, 2`.
     Local {
         variables: Vec<AttributedName>,
         values: Vec<Expression>,
     },
+    /// `global a: number = 1`.
     Global {
         variables: Vec<AttributedName>,
         values: Vec<Expression>,
     },
-    GlobalAll {
-        attribute: Option<Attribute>,
-    },
-    GlobalFunction {
-        name: Name,
-        body: FunctionBody,
-    },
+    /// `global *` or `global <const> *`.
+    GlobalAll { attribute: Option<Attribute> },
+    /// `global function f() end`.
+    GlobalFunction { name: Name, body: FunctionBody },
+    /// `a, b.c = 1, 2`.
     Assign {
         targets: Vec<Expression>,
         values: Vec<Expression>,
     },
+    /// A call used as a statement, like `print(x)`.
     Call(Expression),
-    Do {
-        body: Block,
-    },
-    While {
-        condition: Expression,
-        body: Block,
-    },
-    Repeat {
-        body: Block,
-        condition: Expression,
-    },
+    /// `do ... end`.
+    Do { body: Block },
+    /// `while condition do ... end`.
+    While { condition: Expression, body: Block },
+    /// `repeat ... until condition`.
+    Repeat { body: Block, condition: Expression },
+    /// `if a then ... elseif b then ... else ... end`.
     If {
         branches: Vec<IfBranch>,
         else_body: Option<Block>,
     },
+    /// `for i = 1, 10, 2 do ... end`.
     NumericFor {
         variable: Name,
         start: Expression,
@@ -67,29 +65,27 @@ pub enum StatementKind {
         step: Option<Expression>,
         body: Block,
     },
+    /// `for key, value in pairs(t) do ... end`.
     GenericFor {
         variables: Vec<Name>,
         values: Vec<Expression>,
         body: Block,
     },
+    /// `function a.b:c() end`.
     Function {
         name: FunctionName,
         body: FunctionBody,
     },
-    LocalFunction {
-        name: Name,
-        body: FunctionBody,
-    },
+    /// `local function f() end`.
+    LocalFunction { name: Name, body: FunctionBody },
+    /// `break`.
     Break,
-    Goto {
-        label: Name,
-    },
-    Label {
-        name: Name,
-    },
-    Return {
-        values: Vec<Expression>,
-    },
+    /// `goto done`.
+    Goto { label: Name },
+    /// `::done::`.
+    Label { name: Name },
+    /// `return a, b`.
+    Return { values: Vec<Expression> },
     /// `export type Box<T> = { value: T }`.
     TypeAlias {
         name: Name,
@@ -97,6 +93,7 @@ pub enum StatementKind {
         value: TypeExpression,
         is_exported: bool,
     },
+    /// A statement that did not parse.
     Error,
 }
 
@@ -150,7 +147,9 @@ pub struct AttributedName {
 /// An attribute of a variable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Attribute {
+    /// `<const>`.
     Const,
+    /// `<close>`.
     Close,
 }
 
@@ -164,39 +163,50 @@ pub struct Expression {
 /// The kind of an [`Expression`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExpressionKind {
+    /// `nil`.
     Nil,
+    /// `true`.
     True,
+    /// `false`.
     False,
+    /// `...`.
     Vararg,
+    /// A numeral, like `42` or `0x1p4`.
     Number,
+    /// A string, like `"a"` or `[[a]]`.
     String,
+    /// A variable, like `x`.
     Name,
+    /// `(a)`.
     Parenthesized(Box<Expression>),
+    /// `-a`, `not a`, `#a` or `~a`.
     Unary {
         operator: UnaryOperator,
         operand: Box<Expression>,
     },
+    /// `a + b`.
     Binary {
         operator: BinaryOperator,
         left: Box<Expression>,
         right: Box<Expression>,
     },
-    Field {
-        object: Box<Expression>,
-        name: Name,
-    },
+    /// `a.b`.
+    Field { object: Box<Expression>, name: Name },
+    /// `a[b]`.
     Index {
         object: Box<Expression>,
         key: Box<Expression>,
     },
-    Table {
-        fields: Vec<TableField>,
-    },
+    /// `{ 1, x = 2, [k] = 3 }`.
+    Table { fields: Vec<TableField> },
+    /// `function(x) end`.
     Function(Box<FunctionBody>),
+    /// `f(a, b)`, `f "a"` or `f { a }`.
     Call {
         callee: Box<Expression>,
         arguments: Vec<Expression>,
     },
+    /// `object:method(a, b)`.
     MethodCall {
         object: Box<Expression>,
         method: Name,
@@ -207,6 +217,7 @@ pub enum ExpressionKind {
         value: Box<Expression>,
         target: Box<TypeAnnotation>,
     },
+    /// An expression that did not parse.
     Error,
 }
 
@@ -220,8 +231,11 @@ pub struct TableField {
 /// The kind of a [`TableField`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TableFieldKind {
+    /// `value`.
     Positional(Expression),
+    /// `name = value`.
     Named { name: Name, value: Expression },
+    /// `[key] = value`.
     Keyed { key: Expression, value: Expression },
 }
 
@@ -304,8 +318,11 @@ pub struct TypeExpression {
 /// The kind of a [`TypeExpression`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypeExpressionKind {
+    /// `nil`.
     Nil,
+    /// `true`.
     True,
+    /// `false`.
     False,
     /// `"open"`.
     String,
@@ -325,8 +342,11 @@ pub enum TypeExpressionKind {
         fields: Vec<TypeField>,
         indexer: Option<Box<TypeIndexer>>,
     },
+    /// `(x: T) -> U`.
     Function(Box<FunctionType>),
+    /// `(T)`.
     Parenthesized(Box<TypeExpression>),
+    /// A type that did not parse.
     Error,
 }
 
@@ -368,18 +388,21 @@ pub struct ResultTypes {
 }
 
 impl Statement {
+    /// A statement of `kind` at `span`.
     pub fn new(kind: StatementKind, span: Span) -> Self {
         Self { kind, span }
     }
 }
 
 impl Expression {
+    /// An expression of `kind` at `span`.
     pub fn new(kind: ExpressionKind, span: Span) -> Self {
         Self { kind, span }
     }
 }
 
 impl TypeExpression {
+    /// A type of `kind` at `span`.
     pub fn new(kind: TypeExpressionKind, span: Span) -> Self {
         Self { kind, span }
     }

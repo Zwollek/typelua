@@ -87,6 +87,7 @@ pub struct ParseError {
 }
 
 impl ParseError {
+    /// An error of `kind` at `span`.
     pub fn new(kind: ParseErrorKind, span: Span) -> Self {
         Self { kind, span }
     }

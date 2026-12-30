@@ -14,9 +14,12 @@ use crate::relations::is_assignable;
 use crate::scope::{Known, Variable};
 use crate::types::{TypeData, TypeId, TypeList};
 
+/// Where the value of a declaration or an assignment comes from.
 #[derive(Clone, Copy)]
 enum Source<'e> {
+    /// A written expression.
     Value(&'e Expression),
+    /// A further result of the last call, with the span of that call.
     Spread(TypeId, Span),
 }
 
@@ -42,14 +45,20 @@ impl Source<'_> {
     }
 }
 
+/// What an assignment tells about a variable.
 #[derive(Default)]
 struct Assigned {
+    /// The type for a variable that had none.
     first: Option<TypeId>,
+    /// The type it holds from now on.
     narrowed: Option<TypeId>,
 }
 
+/// The effect of one target of an assignment, applied after all values are checked.
 enum Change<'a> {
+    /// `x = value`.
     Variable(Span, Assigned),
+    /// `x.a = value`, with the type the field holds from now on.
     Field(Path<'a>, Option<TypeId>),
 }
 

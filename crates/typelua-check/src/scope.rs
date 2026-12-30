@@ -5,22 +5,32 @@ use typelua_syntax::Span;
 use crate::checker::modules::ModuleId;
 use crate::types::{AliasId, TypeId};
 
+/// What the code so far tells about a variable.
 #[derive(Clone, Default)]
 pub(crate) struct Known<'a> {
+    /// The type it holds now, when that says more than the declared one.
     pub(crate) narrowed: Option<TypeId>,
+    /// Narrowed types of its fields, each with the names on the way.
     pub(crate) paths: Vec<(Vec<&'a [u8]>, TypeId)>,
+    /// Declared without a value and not assigned on every way here.
     pub(crate) is_unassigned: bool,
 }
 
+/// A declared variable.
 pub(crate) struct Variable<'a> {
     pub(crate) name: &'a [u8],
     pub(crate) span: Span,
     pub(crate) is_const: bool,
+    /// `None` until an assignment gives it one.
     pub(crate) ty: Option<TypeId>,
+    /// The type comes from a value, not from an annotation.
     pub(crate) is_inferred: bool,
     pub(crate) known: Known<'a>,
+    /// An inner function assigns it, so a narrowed type cannot be kept.
     pub(crate) is_shared: bool,
+    /// Declared as `{}` and waiting for what is put into it.
     pub(crate) is_empty_table: bool,
+    /// Fields its type needs that are still to be assigned.
     pub(crate) missing: Vec<String>,
 }
 
@@ -44,24 +54,33 @@ impl<'a> Variable<'a> {
     }
 }
 
+/// What a type name stands for.
 #[derive(Clone, Copy)]
 pub(crate) enum TypeName {
+    /// A `type` declaration.
     Alias(AliasId),
+    /// A type parameter, like `T`.
     Parameter(TypeId),
 }
 
+/// The names declared in one block.
 #[derive(Default)]
 struct Scope<'a> {
     variables: Vec<Variable<'a>>,
     types: Vec<(&'a [u8], TypeName)>,
+    /// Locals that hold a required module; `None` when it did not load.
     modules: Vec<(&'a [u8], Option<ModuleId>)>,
+    /// `global *` is written here; `true` with `<const>`.
     global_star: Option<bool>,
+    /// Labels, each with the offset where it starts.
     labels: Vec<(&'a [u8], usize)>,
 }
 
+/// The blocks around the current statement, innermost last.
 #[derive(Default)]
 pub(crate) struct Scopes<'a> {
     scopes: Vec<Scope<'a>>,
+    /// The first scope of the current function.
     function_start: usize,
 }
 

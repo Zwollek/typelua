@@ -12,6 +12,7 @@ struct Edit {
     text: &'static str,
 }
 
+/// Collects the edits that turn one file into Lua.
 struct Eraser<'a> {
     tokens: &'a [Token],
     edits: Vec<Edit>,

@@ -1,3 +1,5 @@
+//! Files of required modules.
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -9,6 +11,7 @@ pub struct FileLoader {
 }
 
 impl FileLoader {
+    /// A loader for the working directory and `paths`.
     pub fn new(paths: &[PathBuf]) -> Self {
         // An empty root is the working directory.
         let mut roots = vec![PathBuf::new()];
@@ -54,6 +57,7 @@ pub fn plain(path: &Path) -> PathBuf {
     path.strip_prefix(".").unwrap_or(path).to_path_buf()
 }
 
+/// Whether the path names a `.d.tlua` file.
 pub fn is_declaration(path: &Path) -> bool {
     path.to_string_lossy().ends_with(".d.tlua")
 }

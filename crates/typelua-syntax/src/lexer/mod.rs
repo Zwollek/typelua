@@ -1,4 +1,4 @@
-//! Lexer for Typelua
+//! Lexer for Typelua.
 
 mod error;
 
@@ -28,6 +28,7 @@ fn is_lua_whitespace(ch: u8) -> bool {
 
 impl<'source> Lexer<'source> {
     // Cursor
+    /// A lexer at the start of `source`, after a byte order mark.
     pub fn new<S: AsRef<[u8]> + ?Sized>(source: &'source S) -> Self {
         let mut lexer = Self {
             source: source.as_ref(),
@@ -653,6 +654,7 @@ impl<'source> Lexer<'source> {
         self.errors.push(LexerError::new(kind, span));
     }
 
+    /// The errors found so far.
     pub fn into_errors(self) -> Vec<LexerError> {
         self.errors
     }

@@ -8,21 +8,25 @@ use super::functions::{Own, rest_of};
 use crate::relations::is_assignable;
 use crate::types::{FunctionType, TypeData, TypeId, TypeList};
 
+/// A type that an argument suggests for a type parameter.
 struct Candidate {
     parameter: TypeId,
     ty: TypeId,
 }
 
+/// An argument to check again once the type parameters are chosen.
 struct Given {
     wanted: TypeId,
     found: TypeId,
     span: Span,
 }
 
+/// What the arguments of one call say about its type parameters.
 #[derive(Default)]
 struct Inference {
     candidates: Vec<Candidate>,
     given: Vec<Given>,
+    /// An argument did not have the shape of its parameter.
     has_failed: bool,
 }
 

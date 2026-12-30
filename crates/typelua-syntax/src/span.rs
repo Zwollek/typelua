@@ -10,6 +10,7 @@ pub struct Span {
 }
 
 impl Span {
+    /// The bytes from `start` up to `end`, without `end`.
     pub fn new(start: usize, end: usize) -> Self {
         debug_assert!(start <= end, "span start {start} is after end {end}");
         Self { start, end }

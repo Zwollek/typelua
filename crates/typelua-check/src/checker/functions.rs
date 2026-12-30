@@ -10,9 +10,13 @@ use crate::relations::is_assignable;
 use crate::scope::Variable;
 use crate::types::{AliasId, FunctionType, TableType, TypeData, TypeId, TypeList};
 
+/// The function whose body is being checked.
 pub(super) struct FunctionState {
+    /// The results it has to return, when they are known before the body.
     declared: Option<TypeList>,
+    /// The values of every `return` seen so far.
     returns: Vec<TypeList>,
+    /// The type of `...`, when the function takes it.
     vararg: Option<TypeId>,
 }
 
@@ -34,17 +38,25 @@ pub(super) fn rest_of(ty: TypeId) -> TypeList {
     }
 }
 
+/// What the caller does with the results of a call.
 #[derive(Clone, Copy)]
 pub(super) enum Usage {
+    /// Nothing: the call is a statement.
     Statement,
+    /// Reads them, with no type expected.
     Value,
+    /// Reads them where this type is expected.
     Expected(TypeId),
 }
 
+/// Where a function is kept, so that its body can call it.
 #[derive(Clone, Copy)]
 pub(super) enum Own<'s> {
+    /// Nowhere the body can name.
     Nothing,
+    /// In a variable, like `local function f`.
     Variable(Span),
+    /// In a field of a class, like `function Vector.new`.
     Field(AliasId, &'s str),
 }
 

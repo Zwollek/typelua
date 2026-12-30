@@ -15,6 +15,7 @@ const TYPE_NAMES: [&str; 8] = [
     "nil", "boolean", "number", "string", "table", "function", "thread", "userdata",
 ];
 
+/// A standard function that the checker gives rules of its own.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Builtin {
     Type,

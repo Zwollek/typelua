@@ -1,3 +1,5 @@
+//! The `typelua` command.
+
 mod line_index;
 mod loader;
 mod render;
@@ -146,8 +148,10 @@ fn build(session: &mut Session, path: &Path, output: Option<&Path>) -> bool {
     }
 }
 
+/// One run of the command.
 struct Session {
     compiler: Compiler,
+    /// Files whose errors are already printed.
     reported: HashSet<String>,
 }
 
